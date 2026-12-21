@@ -16,6 +16,7 @@ import libconf
 from flask import Flask, abort, jsonify, request, send_from_directory
 
 import config_io
+import search
 import sessions
 import transcribe
 from live_audio import LiveAudioManager
@@ -37,6 +38,7 @@ proc_mgr = ProcessManager()
 live_mgr = LiveAudioManager()
 transcription_jobs = transcribe.TranscriptionJobs()
 
+STARTER_CONFIG = "ham_2m_fm.conf"
 VALID_FILENAME = re.compile(r"^[A-Za-z0-9_.-]+\.conf$")
 
 
@@ -46,7 +48,7 @@ def load_state():
             state = json.load(f)
     else:
         state = {}
-    state.setdefault("active_config", "basic_multichannel.conf")
+    state.setdefault("active_config", STARTER_CONFIG)
     state.setdefault("binary_path", "rtl_airband")
     state.setdefault("recordings_dir", DEFAULT_RECORDINGS_DIR)
     state.setdefault("live_sample_rate", DEFAULT_LIVE_SAMPLE_RATE)
@@ -55,6 +57,11 @@ def load_state():
     state.setdefault("whisper_languages", list(transcribe.DEFAULT_LANGUAGES))
     state.setdefault("whisper_task", "transcribe")
     state.setdefault("denoise", "off")
+    if state["active_config"] == STARTER_CONFIG:
+        starter = os.path.join(CONFIGS_DIR, STARTER_CONFIG)
+        if not os.path.exists(starter):
+            with open(starter, "w") as f:
+                f.write(config_io.starter_config_text(state["recordings_dir"]))
     return state
 
 
@@ -94,7 +101,7 @@ def create_config():
     if os.path.exists(path):
         return jsonify({"error": "A config with that name already exists"}), 409
     with open(path, "w") as f:
-        f.write("devices:\n(\n);\n")
+        f.write(config_io.starter_config_text(load_state()["recordings_dir"]))
     return jsonify({"ok": True, "filename": filename})
 
 
@@ -386,6 +393,21 @@ def submit_transcription():
         return jsonify({"error": "Transcription isn't installed - run: pip install -r requirements.txt"}), 400
     job = transcription_jobs.submit(base_dir, session_rel, state["whisper_task"], denoise, state["whisper_languages"], state["whisper_model"])
     return jsonify(job)
+
+
+@app.get("/api/search")
+def search_transcripts():
+    state = load_state()
+    dates = {}
+    for key in ("from", "to"):
+        value = request.args.get(key, "")
+        if value and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return jsonify({"error": f"{key} must be YYYY-MM-DD"}), 400
+        dates[key] = value or None
+    hits = search.search_transcripts(
+        state.get("recordings_dir", DEFAULT_RECORDINGS_DIR), request.args.get("q", ""),
+        date_from=dates["from"], date_to=dates["to"])
+    return jsonify({"hits": hits, "limit_reached": len(hits) >= 200})
 
 
 @app.get("/audio/<path:relpath>")

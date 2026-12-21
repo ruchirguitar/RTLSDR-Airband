@@ -60,6 +60,21 @@
   <section id="tab-recordings" class="tab-panel">
     <div class="panel">
       <div class="panel-head">
+        <h2>Search transcripts</h2>
+        <span class="muted">Find a callsign or word in every transcribed net</span>
+      </div>
+      <form class="session-controls" id="search-form">
+        <input id="search-query" type="search" placeholder="e.g. VU22PR, net control, નમસ્તે" style="flex:1; min-width:220px">
+        <label>From <input id="search-from" type="date"></label>
+        <label>To <input id="search-to" type="date"></label>
+        <button class="primary" type="submit">Search</button>
+      </form>
+      <p class="muted" id="search-meta"></p>
+      <div id="search-results"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
         <h2>Net sessions</h2>
         <span class="muted">Join a busy stretch of transmissions into one file, with a short beep at each change of speaker</span>
       </div>
