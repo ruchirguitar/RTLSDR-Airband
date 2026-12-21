@@ -1325,7 +1325,38 @@ async function loadSettings() {
   lastKnownRecordingsDir = data.recordings_dir || lastKnownRecordingsDir;
   liveSampleRate = data.live_sample_rate || liveSampleRate;
   livePortBase = data.live_port_base || livePortBase;
+  showAccessStatus(data);
 }
+
+function showAccessStatus(data) {
+  const parts = [data.password_set ? "A password is set." : "No password set \u2014 other devices are refused."];
+  parts.push(data.lan_mode
+    ? "The GUI is listening on the network (--lan)."
+    : "The GUI only listens on this computer; start it with --lan to allow other devices.");
+  document.getElementById("access-status").textContent = parts.join(" ");
+  document.getElementById("btn-remove-password").disabled = !data.password_set;
+  document.getElementById("btn-logout").hidden = !(data.remote_client && data.password_set);
+}
+
+async function savePassword(password) {
+  try {
+    await api("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    document.getElementById("access-password").value = "";
+  } catch (err) {
+    alert(err.message);
+  }
+  loadSettings();
+}
+
+document.getElementById("btn-save-password").addEventListener("click", () =>
+  savePassword(document.getElementById("access-password").value));
+document.getElementById("btn-remove-password").addEventListener("click", () => {
+  if (confirm("Remove the password? Other devices will be refused until you set a new one.")) savePassword("");
+});
 
 document.getElementById("btn-save-binary").addEventListener("click", async () => {
   await api("/api/settings", {

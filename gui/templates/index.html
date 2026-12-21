@@ -17,6 +17,7 @@
     <button id="btn-new-config" title="Create a new config file">+ New</button>
     <button id="btn-save">Save</button>
     <button id="btn-theme-toggle" title="Switch dark/light theme">🌙</button>
+    <a id="btn-logout" href="/logout" class="button-link" hidden>Log out</a>
   </div>
 </header>
 
@@ -144,6 +145,16 @@
         <span class="muted">16000 for an -DNFM=ON build, 8000 for AM-only</span>
       </label>
     </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Access from other devices</h2></div>
+      <p class="muted" id="access-status"></p>
+      <label class="inline-label">Password
+        <input id="access-password" type="password" autocomplete="new-password" placeholder="at least 8 characters">
+        <button id="btn-save-password">Set password</button>
+        <button id="btn-remove-password">Remove</button>
+      </label>
+      <p class="muted">This computer never needs the password. To let a phone or laptop on your network in, set a password here and start the GUI with <code>python3 app.py --lan</code>, then open <code>http://&lt;this computer's address&gt;:5050</code> on the other device. Only do this on a network you trust — the connection isn't encrypted.</p>
+    </div>
     <pre id="log-view"></pre>
   </section>
 
@@ -231,6 +242,16 @@
         <dd>On each frequency's card. Sub-audible tones (67–254 Hz) are above the engine's default 100 Hz cut-off, so a tone-coded frequency records a low hum under every transmission. Enter the tone, e.g. <code>88.5</code>, to notch it out at the source. Needs a Restart.</dd>
       </dl>
       <p class="muted">Whisper sometimes invents a sentence on static or empty audio. The engine's blip filter and Whisper's own voice detection keep this down, but treat transcripts as a guide, not a record.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Search &amp; other devices</h2>
+      <dl>
+        <dt>Search transcripts</dt>
+        <dd>On the Recordings tab. Finds a word or callsign in every net you've transcribed; spacing is ignored, so <code>VU2 2PR</code> finds <code>VU22PR</code>. <strong>Play</strong> plays just that transmission.</dd>
+        <dt>Using it from your phone</dt>
+        <dd>Set a password under Process Control, then start the GUI with <code>python3 app.py --lan</code> and open <code>http://&lt;this computer's address&gt;:5050</code> on the phone. This computer itself never asks for the password.</dd>
+      </dl>
     </div>
 
     <div class="panel">

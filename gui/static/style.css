@@ -357,3 +357,10 @@ footer.credits {
 footer.credits .flag { border: 1px solid var(--border); border-radius: 2px; flex-shrink: 0; }
 footer.credits a { color: var(--accent); }
 footer.credits .dot { opacity: .5; }
+
+/* --- Login (other devices) --- */
+.login { max-width: 380px; padding-top: 12vh; }
+.login form { display: flex; flex-direction: column; gap: 12px; }
+.login input { font: inherit; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); padding: 10px 12px; border-radius: 8px; }
+.button-link { color: var(--muted); font-size: 13px; text-decoration: none; padding: 8px 10px; }
+.button-link:hover { color: var(--text); }
