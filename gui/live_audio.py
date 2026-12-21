@@ -18,6 +18,7 @@ class LiveChannel:
     def __init__(self, port):
         self.port = port
         self._lock = threading.Lock()
+        self._start_lock = threading.Lock()
         self._buffer = bytearray()
         self._base_offset = 0  # stream offset of _buffer[0]
         self._sock = None
@@ -26,20 +27,24 @@ class LiveChannel:
         self.error = None
 
     def ensure_started(self):
-        if self._running or self.error is not None:
-            return
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            sock.bind(("127.0.0.1", self.port))
-        except OSError as e:
-            sock.close()
-            self.error = str(e)
-            return
-        sock.settimeout(1.0)
-        self._sock = sock
-        self._running = True
-        self._thread = threading.Thread(target=self._recv_loop, daemon=True)
-        self._thread.start()
+        """Binds the port if not already listening. A failed bind is retried
+        on the next call, so a port that was briefly busy recovers."""
+        with self._start_lock:
+            if self._running:
+                return
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                sock.bind(("127.0.0.1", self.port))
+            except OSError as e:
+                sock.close()
+                self.error = str(e)
+                return
+            self.error = None
+            sock.settimeout(1.0)
+            self._sock = sock
+            self._running = True
+            self._thread = threading.Thread(target=self._recv_loop, daemon=True)
+            self._thread.start()
 
     def _recv_loop(self):
         while self._running:

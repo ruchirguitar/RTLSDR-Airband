@@ -4,6 +4,9 @@ import unittest
 from unittest import mock
 
 import config_io
+# Never let a test read or write the real state.json - set before app is imported.
+os.environ["FREQUENCY_RECORDER_STATE"] = os.path.join(tempfile.mkdtemp(prefix="fr-test-"), "state.json")
+
 import app as app_module
 from app import safe_recordings_subpath
 
@@ -187,7 +190,8 @@ class TranscriptionEndpoints(unittest.TestCase):
     def test_settings_accept_valid_values(self):
         res = self.client.post("/api/settings", json={"whisper_model": "medium", "whisper_task": "translate", "denoise": "light", "whisper_languages": ["gu", "en"]})
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(self.state["whisper_languages"], ["gu", "en"])
+        saved = app_module.settings_store.load(app_module.STATE_PATH)
+        self.assertEqual((saved["whisper_model"], saved["whisper_languages"]), ("medium", ["gu", "en"]))
 
     def test_submit_rejects_traversal(self):
         self.assertEqual(self.client.post("/api/transcription/jobs", json={"session": "../../etc/passwd"}).status_code, 403)
@@ -224,3 +228,128 @@ class TranscriptionEndpoints(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HamBandStarterConfig(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.configs = os.path.join(self.tmp.name, "configs")
+        os.mkdir(self.configs)
+        for name, value in (("CONFIGS_DIR", self.configs), ("STATE_PATH", os.path.join(self.tmp.name, "state.json"))):
+            patcher = mock.patch.object(app_module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.client = app_module.app.test_client()
+
+    def channel(self, text):
+        device = config_io.parse_text(text)["devices"][0]
+        return device, device["channels"][0]
+
+    def test_starter_is_2m_fm_recording_per_frequency_in_local_time(self):
+        text = config_io.starter_config_text("/data/recs")
+        device, ch = self.channel(text)
+        self.assertEqual(ch["modulation"], {"__scalar__": True, "type": "string", "value": "nfm"})
+        self.assertEqual(ch["freq"]["type"], "float")
+        self.assertTrue(144 <= ch["freq"]["value"] <= 146)
+        self.assertLess(abs(ch["freq"]["value"] - device["centerfreq"]["value"]), 1.0)
+        out = ch["outputs"][0]
+        self.assertEqual(out["type"]["value"], "file")
+        self.assertEqual(out["directory"]["value"], "/data/recs/145.500")
+        self.assertTrue(out["split_on_transmission"]["value"])
+        self.assertTrue(config_io.parse_text(text)["localtime"]["value"])
+
+    def test_fresh_install_opens_the_ham_config(self):
+        data = self.client.get("/api/config").get_json()
+        self.assertEqual(data["filename"], app_module.STARTER_CONFIG)
+        self.assertIsNone(data["error"])
+        _, ch = self.channel(data["raw"])
+        self.assertEqual(ch["modulation"]["value"], "nfm")
+
+    def test_new_config_starts_from_the_ham_template(self):
+        self.assertEqual(self.client.post("/api/configs", json={"filename": "club"}).status_code, 200)
+        with open(os.path.join(self.configs, "club.conf")) as f:
+            _, ch = self.channel(f.read())
+        self.assertEqual(ch["modulation"]["value"], "nfm")
+
+
+class SearchEndpoint(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.object(app_module, "load_state", return_value={"recordings_dir": self.tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = app_module.app.test_client()
+
+    def test_bad_date_is_rejected(self):
+        self.assertEqual(self.client.get("/api/search?q=x&from=21-12-2026").status_code, 400)
+
+    def test_passes_query_and_dates_through(self):
+        with mock.patch.object(app_module.search, "search_transcripts", return_value=[]) as fake:
+            data = self.client.get("/api/search?q=VU22PR&from=2026-12-01&to=2026-12-31").get_json()
+        fake.assert_called_once_with(self.tmp.name, "VU22PR", date_from="2026-12-01", date_to="2026-12-31")
+        self.assertEqual(data, {"hits": [], "limit_reached": False})
+
+
+class SettingsAndConfigErrors(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        for name, value in (("STATE_PATH", os.path.join(self.tmp.name, "state.json")), ("CONFIGS_DIR", self.tmp.name)):
+            patcher = mock.patch.object(app_module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.client = app_module.app.test_client()
+
+    def test_selecting_a_missing_config_is_404_and_keeps_the_old_one(self):
+        before = self.client.get("/api/configs").get_json()["active"]
+        self.assertEqual(self.client.post("/api/configs/select", json={"filename": "gone.conf"}).status_code, 404)
+        self.assertEqual(self.client.get("/api/configs").get_json()["active"], before)
+        self.assertEqual(self.client.get("/api/config").status_code, 200)
+
+    def test_bad_config_name_is_400_not_500(self):
+        self.assertEqual(self.client.post("/api/configs/select", json={"filename": "../x.conf"}).status_code, 400)
+
+    def test_bad_gap_is_refused_and_sessions_keep_working(self):
+        self.assertEqual(self.client.post("/api/settings", json={"session_gap_seconds": "x"}).status_code, 400)
+        self.assertEqual(self.client.get("/api/settings").get_json()["session_gap_seconds"], 60)
+
+    def test_recordings_folder_is_expanded_and_echoed(self):
+        data = self.client.post("/api/settings", json={"recordings_dir": "~/fr-recs"}).get_json()
+        self.assertEqual(data["recordings_dir"], os.path.join(os.path.expanduser("~"), "fr-recs"))
+
+    def test_bad_log_cursor_starts_from_the_beginning_instead_of_crashing(self):
+        self.assertEqual(self.client.get("/api/process/logs?since=abc").status_code, 200)
+
+
+class CommentsSurviveStructuredSave(unittest.TestCase):
+    ORIGINAL = ('# My club setup\n# keep gain low, strong site nearby\n\ndevices:\n({\n  type = "rtlsdr"; # the old dongle\n'
+                '  index = 0; gain = 20; centerfreq = 145.0; correction = 0;\n  channels: ( { freq = 145.5; label = "a # not a comment"; } );\n});\n')
+
+    def test_header_is_kept_and_other_comments_detected(self):
+        header, other = config_io.split_comments(self.ORIGINAL)
+        self.assertEqual(header, "# My club setup\n# keep gain low, strong site nearby\n\n")
+        self.assertTrue(other)
+        self.assertFalse(config_io.split_comments('devices: ({ label = "x # y // z"; });\n')[1])
+
+    def test_save_keeps_header_and_backs_up_once(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "club.conf")
+        with open(path, "w") as f:
+            f.write(self.ORIGINAL)
+        for name, value in (("STATE_PATH", os.path.join(tmp.name, "state.json")), ("CONFIGS_DIR", tmp.name)):
+            patcher = mock.patch.object(app_module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        client = app_module.app.test_client()
+        client.post("/api/configs/select", json={"filename": "club.conf"})
+        data = client.get("/api/config").get_json()["data"]
+        res = client.post("/api/config", json={"data": data}).get_json()
+        self.assertEqual(res["comments_backup"], "club.conf.orig")
+        with open(path) as f:
+            self.assertTrue(f.read().startswith("# My club setup\n# keep gain low"))
+        with open(path + ".orig") as f:
+            self.assertEqual(f.read(), self.ORIGINAL)
+        self.assertIsNone(client.post("/api/config", json={"data": data}).get_json()["comments_backup"])

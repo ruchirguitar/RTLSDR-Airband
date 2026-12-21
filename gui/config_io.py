@@ -9,6 +9,9 @@ fields. To preserve it, every scalar leaf is sent to the frontend wrapped as
 {"__scalar__": true, "type": "int"|"float"|"bool"|"string", "value": ...} instead of
 a bare JSON value, so the original libconfig type always round-trips correctly.
 """
+import json
+import re
+
 import libconf
 
 # libconf.dump_value() formats a Python bool with plain str.format(), which
@@ -91,6 +94,70 @@ def parse_text(text):
     return to_plain(libconf.loads(text))
 
 
+_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+_COMMENT = re.compile(r"#|//|/\*")
+
+
+def split_comments(text):
+    """(header, has_other_comments). libconf drops comments when it rewrites a
+    file, so the leading comment block is carried over by hand; comments
+    anywhere else can only be preserved by keeping a copy of the original."""
+    lines = text.splitlines(keepends=True)
+    n = 0
+    while n < len(lines) and (not lines[n].strip() or lines[n].lstrip().startswith(("#", "//"))):
+        n += 1
+    header = "".join(lines[:n])
+    rest = _STRING.sub('""', "".join(lines[n:]))
+    return (header if header.strip() else ""), bool(_COMMENT.search(rest))
+
+
 def dump_text(data):
     """data: plain dict (with wrapped scalar leaves) -> libconfig text."""
     return libconf.dumps(to_libconf(data))
+
+
+# What a fresh install and every new config start with: the 2 m amateur band
+# in FM, since that's what this app is for (upstream's examples are airband AM).
+# 145.500 MHz is the usual FM simplex calling frequency; the dongle is tuned
+# 0.5 MHz below it so the channel stays clear of the RTL-SDR's DC spike.
+STARTER_FREQ_MHZ = 145.500
+STARTER_CENTER_MHZ = 145.000
+
+
+def starter_config_text(recordings_dir):
+    freq = f"{STARTER_FREQ_MHZ:.3f}"
+    directory = recordings_dir.rstrip("/\\") + "/" + freq
+    quoted_dir = json.dumps(directory)  # libconfig strings escape \ and " the same way JSON does
+    return f"""# Frequency Recorder starter config: one RTL-SDR on the 2 m amateur band, FM voice.
+# Edit it in the Frequencies tab. localtime = true names recordings by this
+# computer's clock instead of UTC.
+
+localtime = true;
+
+devices:
+({{
+  type = "rtlsdr";
+  index = 0;
+  gain = 30;
+  centerfreq = {STARTER_CENTER_MHZ:.3f};
+  correction = 0;
+  channels:
+  (
+    {{
+      label = "2m FM calling";
+      freq = {freq};
+      modulation = "nfm";
+      outputs: (
+        {{
+          type = "file";
+          directory = {quoted_dir};
+          filename_template = "{freq}_2m_FM_calling";
+          dated_subdirectories = true;
+          split_on_transmission = true;
+          split_tx_drop_shorter_than = 0.3;
+        }}
+      );
+    }}
+  );
+}});
+"""

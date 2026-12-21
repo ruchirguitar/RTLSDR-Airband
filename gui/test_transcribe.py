@@ -96,6 +96,20 @@ class TranscribeSession(unittest.TestCase):
         first = jobs.submit(self.tmp.name, self.session_rel, "transcribe", "off", ["en"], "small")
         second = jobs.submit(self.tmp.name, self.session_rel, "transcribe", "off", ["en"], "small")
         self.assertEqual(first["id"], second["id"])
+        self.assertNotIn("base_dir", second)
+        third = jobs.submit(self.tmp.name, self.session_rel, "transcribe", "off", ["en", "gu"], "small")
+        self.assertNotEqual(first["id"], third["id"])
+
+    def test_a_zero_length_transmission_is_skipped_not_fatal(self):
+        sidecar_path = os.path.join(self.tmp.name, os.path.splitext(self.session_rel)[0] + ".json")
+        self.sidecar["transmissions"][1]["duration_seconds"] = 0.0
+        with open(sidecar_path, "w") as f:
+            json.dump(self.sidecar, f)
+        model = StubModel()
+        txt_rel, _, _ = transcribe.transcribe_session(model, self.tmp.name, self.session_rel, "transcribe", "off", ["en", "gu"])
+        self.assertEqual(len(model.calls), 1)
+        with open(os.path.join(self.tmp.name, txt_rel), encoding="utf-8") as f:
+            self.assertEqual(f.read().splitlines()[1], "[07:15:05] (-) (nothing recognized)")
 
 
 class DownloadProgressAndSpeed(unittest.TestCase):
