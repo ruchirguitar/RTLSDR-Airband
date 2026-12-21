@@ -60,6 +60,20 @@
   <section id="tab-recordings" class="tab-panel">
     <div class="panel">
       <div class="panel-head">
+        <h2>Net sessions</h2>
+        <span class="muted">Join a busy stretch of transmissions into one file, with a short beep at each change of speaker</span>
+      </div>
+      <div class="session-controls">
+        <label>Date <input id="session-date" type="date"></label>
+        <label>New session after silence of · s <input id="session-gap" type="number" min="1" step="1" style="max-width:90px"></label>
+        <button id="btn-find-sessions" class="primary">Find sessions</button>
+      </div>
+      <p class="muted" id="sessions-meta"></p>
+      <div id="sessions-list"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
         <h2>Recording archive</h2>
         <div class="button-row">
           <button id="btn-open-recordings-dir">Open folder</button>
@@ -143,6 +157,21 @@
         <dd><strong>Record to file</strong> saves an audio clip each time squelch opens, into dated subfolders. <strong>Stream to Icecast</strong> sends live audio to an Icecast server (e.g. for LiveATC-style public streaming) instead of saving locally.</dd>
         <dt>Enable live listening</dt>
         <dd>Lets you click "Listen live" and hear that frequency in your browser in real time, in addition to whatever it's already recording/streaming. Needs Save + Restart to take effect (it adds a new output to the config, and the engine only reads config at startup).</dd>
+      </dl>
+    </div>
+
+    <div class="panel">
+      <h2>Net sessions (many short transmissions)</h2>
+      <p>A net produces a new file every time squelch closes. The engine already leaves the silence out of each file, so nothing needs trimming — but joining them back to back would hide every change of speaker. <strong>Recordings → Net sessions</strong> finds stretches of transmissions on a date and merges each into one file with a short, quiet beep at every join, so a listener or a transcription model can tell where one transmission ends and the next begins. The original clips are always kept.</p>
+      <dl>
+        <dt>New session after silence of · s</dt>
+        <dd>How long a frequency must stay quiet before the next transmission starts a new session. 60 s keeps a whole net together while keeping a morning and an evening net apart.</dd>
+        <dt>End a clip after silence of · s</dt>
+        <dd>Set per "Record to file" output. The engine's default, 0.5 s, can split one transmission in two when a weak signal makes squelch flutter — the merge would then put a beep mid-sentence. Raising it to 1–2 s avoids that, at the cost of occasionally joining a very quick reply onto the previous transmission. Needs a Restart.</dd>
+        <dt>Discard blips shorter than · s</dt>
+        <dd>Drops files from a brief key-up with nothing said. New outputs start at 0.3 s. Needs an engine built from this fork's current source; older builds ignore it.</dd>
+        <dt>Timing (JSON)</dt>
+        <dd>Saved next to each merged file: where every transmission starts in it and its original timestamp. Timestamps are on the engine's clock — UTC, unless your config sets <code>localtime = true</code>.</dd>
       </dl>
     </div>
 

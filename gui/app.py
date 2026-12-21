@@ -16,6 +16,7 @@ import libconf
 from flask import Flask, abort, jsonify, request, send_from_directory
 
 import config_io
+import sessions
 from live_audio import LiveAudioManager
 from process_manager import ProcessManager
 
@@ -26,6 +27,7 @@ DEFAULT_RECORDINGS_DIR = os.path.expanduser("~/airband-recordings")
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".ogg"}
 LIVE_PORT_BASE = 17300
 LIVE_PORT_MAX = LIVE_PORT_BASE + 999
+DEFAULT_SESSION_GAP_SECONDS = 60
 DEFAULT_LIVE_SAMPLE_RATE = 16000  # matches WAVE_RATE for an -DNFM=ON build; 8000 for AM-only builds
 
 app = Flask(__name__, static_folder="static", template_folder="templates")
@@ -46,6 +48,7 @@ def load_state():
     state.setdefault("binary_path", "rtl_airband")
     state.setdefault("recordings_dir", DEFAULT_RECORDINGS_DIR)
     state.setdefault("live_sample_rate", DEFAULT_LIVE_SAMPLE_RATE)
+    state.setdefault("session_gap_seconds", DEFAULT_SESSION_GAP_SECONDS)
     return state
 
 
@@ -163,6 +166,7 @@ def get_settings():
         "binary_path": state.get("binary_path", "rtl_airband"),
         "recordings_dir": state.get("recordings_dir", DEFAULT_RECORDINGS_DIR),
         "live_sample_rate": state.get("live_sample_rate", DEFAULT_LIVE_SAMPLE_RATE),
+        "session_gap_seconds": state.get("session_gap_seconds", DEFAULT_SESSION_GAP_SECONDS),
         "live_port_base": LIVE_PORT_BASE,
         "live_port_max": LIVE_PORT_MAX,
     })
@@ -178,6 +182,8 @@ def update_settings():
         state["recordings_dir"] = body["recordings_dir"]
     if "live_sample_rate" in body:
         state["live_sample_rate"] = body["live_sample_rate"]
+    if "session_gap_seconds" in body:
+        state["session_gap_seconds"] = body["session_gap_seconds"]
     save_state(state)
     return jsonify({"ok": True})
 
@@ -273,6 +279,51 @@ def delete_recording(relpath):
         abort(404)
     os.remove(full)
     return jsonify({"ok": True})
+
+
+@app.get("/api/sessions")
+def list_sessions():
+    state = load_state()
+    base_dir = state.get("recordings_dir", DEFAULT_RECORDINGS_DIR)
+    date = request.args.get("date", "").replace("-", "")
+    if not re.fullmatch(r"\d{8}", date):
+        return jsonify({"error": "date must be YYYY-MM-DD"}), 400
+    try:
+        gap = float(request.args.get("gap", state.get("session_gap_seconds", DEFAULT_SESSION_GAP_SECONDS)))
+    except ValueError:
+        return jsonify({"error": "gap must be a number of seconds"}), 400
+    if not sessions.ffmpeg_available():
+        return jsonify({"ffmpeg": False, "sessions": []})
+    try:
+        found = sessions.list_sessions(base_dir, date, gap)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+    return jsonify({"ffmpeg": True, "sessions": found})
+
+
+@app.post("/api/sessions/merge")
+def merge_session():
+    state = load_state()
+    base_dir = state.get("recordings_dir", DEFAULT_RECORDINGS_DIR)
+    clips = (request.get_json(force=True) or {}).get("clips") or []
+    if len(clips) < 2 or len(set(clips)) != len(clips):
+        return jsonify({"error": "Pick at least two distinct clips to merge"}), 400
+    for rel in clips:
+        try:
+            full = safe_recordings_subpath(base_dir, rel)
+        except ValueError:
+            abort(403)
+        if not os.path.isfile(full) or os.path.splitext(full)[1].lower() not in AUDIO_EXTENSIONS:
+            return jsonify({"error": f"Not a recording: {rel}"}), 400
+        if sessions.SESSIONS_DIRNAME in rel.split("/"):
+            return jsonify({"error": "A merged session can't be merged again"}), 400
+    if not sessions.ffmpeg_available():
+        return jsonify({"error": "ffmpeg is not available - run: pip install -r requirements.txt"}), 400
+    try:
+        output, sidecar, count = sessions.merge_clips(base_dir, clips)
+    except (RuntimeError, ValueError) as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "output": output, "sidecar": sidecar, "transmissions": count})
 
 
 @app.get("/audio/<path:relpath>")

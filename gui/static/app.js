@@ -188,13 +188,15 @@ function makeTextField(labelText, obj, key, fullWidth) {
   return wrap;
 }
 
-function makeNumberField(labelText, obj, key, type) {
+// `fallback` is what's shown when the key is absent - the engine's own default,
+// so the field tells the truth without writing anything until it's edited.
+function makeNumberField(labelText, obj, key, type, fallback = 0) {
   const wrap = makeEl("div", "field");
   wrap.appendChild(makeEl("label", null, labelText));
   const input = document.createElement("input");
   input.type = "number";
   input.step = type === "int" ? "1" : "any";
-  input.value = scalarGet(obj, key, 0);
+  input.value = scalarGet(obj, key, fallback);
   input.oninput = () => {
     const n = type === "int" ? parseInt(input.value, 10) : parseFloat(input.value);
     scalarSet(obj, key, type, Number.isNaN(n) ? 0 : n);
@@ -273,6 +275,9 @@ function makeDefaultFileOutput(name, freqMhz) {
     filename_template: scalar("string", template),
     dated_subdirectories: scalar("bool", true),
     split_on_transmission: scalar("bool", true),
+    // Upstream's own example value; an engine built before this option
+    // existed just ignores the key.
+    split_tx_drop_shorter_than: scalar("float", 0.3),
   };
 }
 function makeDefaultIcecastOutput() {
@@ -381,6 +386,8 @@ function makeRepeaterCard(device, ch, idx) {
     const fileFields = makeEl("div", "card-fields");
     fileFields.appendChild(makeTextField("Directory", fileOutput, "directory", true));
     fileFields.appendChild(makeTextField("Filename prefix", fileOutput, "filename_template", true));
+    fileFields.appendChild(makeNumberField("End a clip after silence of · s", fileOutput, "split_max_idle_time", "float", 0.5));
+    fileFields.appendChild(makeNumberField("Discard blips shorter than · s (0 = keep all)", fileOutput, "split_tx_drop_shorter_than", "float", 0));
     const resetRow = makeEl("div", "field full");
     const resetBtn = document.createElement("button");
     resetBtn.type = "button";
@@ -856,6 +863,108 @@ document.getElementById("btn-save-recordings-dir").addEventListener("click", asy
 });
 
 // ================================================================
+// Net sessions
+// ================================================================
+function formatClock(timestamp) {
+  // "20261221_071503" -> "07:15:03"
+  const t = timestamp.split("_")[1];
+  return `${t.slice(0, 2)}:${t.slice(2, 4)}:${t.slice(4, 6)}`;
+}
+
+function formatDuration(seconds) {
+  const s = Math.round(seconds);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rest = String(s % 60).padStart(2, "0");
+  return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m ${rest}s`;
+}
+
+function audioUrl(rel) {
+  return "/audio/" + rel.split("/").map(encodeURIComponent).join("/");
+}
+
+async function findSessions() {
+  const date = document.getElementById("session-date").value;
+  const gap = parseFloat(document.getElementById("session-gap").value) || 60;
+  const meta = document.getElementById("sessions-meta");
+  const list = document.getElementById("sessions-list");
+  if (!date) { meta.textContent = "Pick a date first."; return; }
+  meta.textContent = "Measuring clips\u2026 (a busy day can take a few seconds)";
+  list.innerHTML = "";
+  try {
+    await api("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_gap_seconds: gap }),
+    });
+    const data = await api(`/api/sessions?date=${encodeURIComponent(date)}&gap=${gap}`);
+    if (!data.ffmpeg) {
+      meta.textContent = "Merging needs ffmpeg. Run: pip install -r requirements.txt (or install ffmpeg on this machine), then restart the GUI.";
+      return;
+    }
+    if (data.sessions.length === 0) {
+      meta.textContent = "No stretch of two or more transmissions on this date at this gap setting.";
+      return;
+    }
+    meta.textContent = `${data.sessions.length} session(s) found. Original clips are always kept; merging only adds a new file.`;
+    data.sessions.forEach((s) => list.appendChild(makeSessionRow(s)));
+  } catch (err) {
+    meta.textContent = err.message;
+  }
+}
+
+function makeSessionRow(session) {
+  const row = makeEl("div", "clip");
+  const info = makeEl("div", "clip-info");
+  info.appendChild(makeEl("strong", null, `${session.dir || "(recordings folder)"} \u00b7 ${formatClock(session.first_timestamp)} \u2192 ${formatClock(session.last_timestamp)}`));
+  info.appendChild(makeEl("small", null,
+    `${session.clip_count} transmissions \u00b7 ${formatDuration(session.speech_seconds)} of speech over ${formatDuration(session.span_seconds)}`));
+  row.appendChild(info);
+
+  if (session.merged) {
+    const audio = document.createElement("audio");
+    audio.controls = true;
+    audio.preload = "none";
+    audio.src = audioUrl(session.output);
+    row.appendChild(audio);
+    const timing = document.createElement("a");
+    timing.href = audioUrl(session.output.replace(/\.mp3$/, ".json"));
+    timing.textContent = "Timing (JSON)";
+    timing.title = "Where each transmission sits in the merged file, with its original timestamp - for lining up a transcript";
+    row.appendChild(timing);
+  } else {
+    const mergeBtn = document.createElement("button");
+    mergeBtn.className = "primary";
+    mergeBtn.textContent = "Merge";
+    mergeBtn.onclick = async () => {
+      mergeBtn.disabled = true;
+      mergeBtn.textContent = "Merging\u2026";
+      try {
+        await api("/api/sessions/merge", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clips: session.clips }),
+        });
+        findSessions();
+        fetchAndRenderRecordings();
+      } catch (err) {
+        alert(err.message);
+        mergeBtn.disabled = false;
+        mergeBtn.textContent = "Merge";
+      }
+    };
+    row.appendChild(mergeBtn);
+  }
+  return row;
+}
+
+document.getElementById("btn-find-sessions").addEventListener("click", findSessions);
+document.getElementById("session-date").value = (() => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+})();
+
+// ================================================================
 // Tabs
 // ================================================================
 function activateTab(tabName) {
@@ -921,6 +1030,7 @@ async function loadSettings() {
   document.getElementById("binary-path").value = data.binary_path || "";
   document.getElementById("recordings-dir").value = data.recordings_dir || lastKnownRecordingsDir;
   document.getElementById("live-sample-rate").value = data.live_sample_rate || liveSampleRate;
+  document.getElementById("session-gap").value = data.session_gap_seconds || 60;
   lastKnownRecordingsDir = data.recordings_dir || lastKnownRecordingsDir;
   liveSampleRate = data.live_sample_rate || liveSampleRate;
   livePortBase = data.live_port_base || livePortBase;

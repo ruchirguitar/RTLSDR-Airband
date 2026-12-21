@@ -12,6 +12,7 @@ The engine itself (`src/`) is unmodified. This is a layer on top: it reads and w
   sudo apt-get install build-essential cmake pkg-config libmp3lame-dev libshout3-dev 'libconfig++-dev' libfftw3-dev
   mkdir build && cd build && cmake -DNFM=ON ../ && make && sudo make install
   ```
+- ffmpeg, for merging net sessions — installed automatically by `pip install -r requirements.txt` (the `imageio-ffmpeg` package ships a binary). A system ffmpeg is used instead if one is on the PATH; on 32-bit ARM, where no bundled binary exists, `sudo apt install ffmpeg`.
 
 ## Run it
 
@@ -68,6 +69,26 @@ airband-recordings/
 ```
 
 The `2026/09/30` nesting is the engine's own `dated_subdirectories` behavior (`make_dated_subdirs` in `src/helper_functions.cpp`); the `145.400`/`120.225` folder above it is this GUI's own default `directory` value, one per frequency. Grouping by frequency first is meant to make it easy to script something like "process today's clips for frequency X as one batch" (e.g. a transcription/summarization pass) without cross-referencing filenames. A channel whose file output predates this layout keeps its old directory/filename until you click "↻ Use frequency-based directory + filename" on its card.
+
+## Net sessions
+
+A net produces a new file every time squelch closes. The engine already leaves the silence out of each file (`process_outputs` in `src/output.cpp` stops writing while squelch is closed), but joining them back to back would hide every change of speaker. **Recordings → Net sessions** finds stretches of transmissions on a date — transmissions separated by less than the "new session after silence of" gap, 60 s by default — and merges each into one file with a short, quiet 880 Hz beep at every join. Originals are never touched.
+
+```
+145.400/2026/12/21/
+  145.400_Net_20261221_071500.mp3          <- originals, unchanged
+  145.400_Net_20261221_071506.mp3
+  ...
+  sessions/
+    145.400_Net_20261221_071500_session_5.mp3   <- merged: 5 transmissions, 4 beeps
+    145.400_Net_20261221_071500_session_5.json  <- timing sidecar
+```
+
+The JSON sidecar lists every transmission's offset in the merged file (sample-accurate: clips are decoded to measure them, since the engine's VBR MP3s carry no duration header), its length, its source clip and its original timestamp — for lining up a transcript with who spoke when. Merged audio is 16 kHz mono, Whisper's native rate. Session dates and timestamps follow the engine's clock: UTC unless the config sets `localtime = true`.
+
+Two per-output settings on "Record to file" affect what gets merged:
+- **End a clip after silence of** (`split_max_idle_time`, engine default 0.5 s). Squelch flutter on a weak signal can split one transmission in two, which puts a beep mid-sentence; 1–2 s avoids that at the cost of occasionally joining a very quick reply onto the previous transmission.
+- **Discard blips shorter than** (`split_tx_drop_shorter_than`, new outputs default to 0.3 s). Drops files from a key-up with nothing said. Needs an engine built from current source; older builds ignore the key.
 
 ## Theme
 
