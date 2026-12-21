@@ -254,6 +254,27 @@ function makeSquelchField(ch) {
   return wrap;
 }
 
+// CTCSS tones (67-254 Hz) sit above the engine's default 100 Hz highpass, so
+// they reach recordings unless notched out. The engine rejects a whole-number
+// notch, so the value is always stored as a float; blank removes the key.
+function makeNotchField(ch) {
+  const wrap = makeEl("div", "field full");
+  wrap.appendChild(makeEl("label", null, "Remove CTCSS tone · Hz (blank = off)"));
+  const input = document.createElement("input");
+  input.type = "number";
+  input.step = "0.1";
+  input.min = "0";
+  input.placeholder = "e.g. 88.5";
+  input.value = isScalar(ch.notch) ? ch.notch.value : "";
+  input.oninput = () => {
+    const n = parseFloat(input.value);
+    if (input.value.trim() === "" || Number.isNaN(n) || n <= 0) delete ch.notch;
+    else ch.notch = scalar("float", n);
+  };
+  wrap.appendChild(input);
+  return wrap;
+}
+
 // Frequency (MHz, 3 decimals) both leads the filename and names its own
 // subfolder, so on disk this is <recordings_dir>/<freq>/<YYYY>/<MM>/<DD>/...
 // (the YYYY/MM/DD nesting comes from dated_subdirectories=true, built by the
@@ -341,6 +362,7 @@ function makeRepeaterCard(device, ch, idx) {
 
   const fieldsWrap = makeEl("div", "card-fields");
   fieldsWrap.appendChild(makeSquelchField(ch));
+  fieldsWrap.appendChild(makeNotchField(ch));
   card.appendChild(fieldsWrap);
 
   if (!Array.isArray(ch.outputs)) ch.outputs = [];
@@ -914,7 +936,9 @@ async function findSessions() {
 }
 
 function makeSessionRow(session) {
+  const wrapper = makeEl("div", "session");
   const row = makeEl("div", "clip");
+  wrapper.appendChild(row);
   const info = makeEl("div", "clip-info");
   info.appendChild(makeEl("strong", null, `${session.dir || "(recordings folder)"} \u00b7 ${formatClock(session.first_timestamp)} \u2192 ${formatClock(session.last_timestamp)}`));
   info.appendChild(makeEl("small", null,
@@ -932,6 +956,7 @@ function makeSessionRow(session) {
     timing.textContent = "Timing (JSON)";
     timing.title = "Where each transmission sits in the merged file, with its original timestamp - for lining up a transcript";
     row.appendChild(timing);
+    wrapper.appendChild(makeTranscriptionBlock(session));
   } else {
     const mergeBtn = document.createElement("button");
     mergeBtn.className = "primary";
@@ -955,8 +980,173 @@ function makeSessionRow(session) {
     };
     row.appendChild(mergeBtn);
   }
-  return row;
+  return wrapper;
 }
+
+// ================================================================
+// Transcription
+// ================================================================
+const DENOISE_ORDER = ["off", "light", "strong"];
+let transcriptionJobs = [];
+let transcriptionPollTimer = null;
+const finishedJobIds = new Set();
+
+function makeTranscriptionBlock(session) {
+  const block = makeEl("div", "transcription");
+  block.dataset.session = session.output;
+
+  const actions = makeEl("div", "button-row");
+  const transcribeBtn = makeEl("button", null, "Transcribe");
+  transcribeBtn.onclick = () => submitTranscription(session.output, [document.getElementById("denoise").value]);
+  const compareBtn = makeEl("button", null, "Compare denoise");
+  compareBtn.title = "Transcribes twice - denoise off, and the level chosen above (Light if that's Off) - and shows them side by side";
+  compareBtn.onclick = () => {
+    const level = document.getElementById("denoise").value;
+    submitTranscription(session.output, ["off", level === "off" ? "light" : level]);
+  };
+  actions.appendChild(transcribeBtn);
+  actions.appendChild(compareBtn);
+
+  const viewer = makeEl("div", "transcript-view");
+  for (const task of ["transcribe", "translate"]) {
+    const variants = session.transcripts.filter((t) => t.task === task);
+    if (!variants.length) continue;
+    const label = task === "translate" ? "English translation" : "transcript";
+    const viewBtn = makeEl("button", null, variants.length > 1 ? `View ${label}s side by side` : `View ${label}`);
+    viewBtn.onclick = () => {
+      if (viewer.dataset.showing === task) { viewer.innerHTML = ""; viewer.dataset.showing = ""; return; }
+      viewer.dataset.showing = task;
+      renderTranscripts(viewer, variants);
+    };
+    actions.appendChild(viewBtn);
+  }
+
+  block.appendChild(actions);
+  block.appendChild(makeEl("p", "muted transcription-status"));
+  block.appendChild(viewer);
+  updateTranscriptionStatus(block);
+  return block;
+}
+
+async function renderTranscripts(viewer, variants) {
+  viewer.textContent = "Loading\u2026";
+  const sorted = [...variants].sort((a, b) => DENOISE_ORDER.indexOf(a.denoise) - DENOISE_ORDER.indexOf(b.denoise));
+  try {
+    const docs = await Promise.all(sorted.map((v) => fetch(audioUrl(v.json)).then((r) => r.json())));
+    const table = makeEl("table", "transcript-table");
+    const head = makeEl("tr");
+    head.appendChild(makeEl("th", null, "Time"));
+    sorted.forEach((v) => {
+      const th = makeEl("th");
+      const link = makeEl("a", null, `Denoise: ${v.denoise}`);
+      link.href = audioUrl(v.txt);
+      link.title = "Open as plain text";
+      th.appendChild(link);
+      head.appendChild(th);
+    });
+    table.appendChild(head);
+    docs[0].transmissions.forEach((tx, i) => {
+      const tr = makeEl("tr");
+      tr.appendChild(makeEl("td", "transcript-time", formatClock(tx.original_timestamp)));
+      docs.forEach((doc) => {
+        const t = doc.transmissions[i] || {};
+        const td = makeEl("td");
+        td.appendChild(makeEl("span", "transcript-lang", t.language || ""));
+        td.appendChild(document.createTextNode(" " + (t.text || "(nothing recognized)")));
+        tr.appendChild(td);
+      });
+      table.appendChild(tr);
+    });
+    viewer.innerHTML = "";
+    viewer.appendChild(table);
+  } catch (err) {
+    viewer.textContent = err.message;
+  }
+}
+
+function updateTranscriptionStatus(block) {
+  const status = block.querySelector(".transcription-status");
+  const jobs = transcriptionJobs.filter((j) => j.session === block.dataset.session);
+  const active = jobs.filter((j) => j.status === "queued" || j.status === "running");
+  const failed = jobs.filter((j) => j.status === "error").slice(-1)[0];
+  if (active.length) {
+    status.className = "muted transcription-status";
+    status.textContent = active.map((j) => `Denoise ${j.denoise}: ${j.message}`).join(" \u00b7 ");
+  } else if (failed) {
+    status.className = "save-msg error transcription-status";
+    status.textContent = `Transcription failed: ${failed.message}`;
+  } else {
+    status.textContent = "";
+  }
+}
+
+async function submitTranscription(sessionRel, levels) {
+  try {
+    for (const denoise of levels) {
+      await api("/api/transcription/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session: sessionRel, denoise }),
+      });
+    }
+  } catch (err) {
+    alert(err.message);
+  }
+  pollTranscription();
+}
+
+async function pollTranscription() {
+  clearTimeout(transcriptionPollTimer);
+  try {
+    const data = await api("/api/transcription");
+    transcriptionJobs = data.jobs;
+    showTranscriptionMeta(data);
+    document.querySelectorAll(".transcription").forEach(updateTranscriptionStatus);
+
+    const newlyDone = data.jobs.filter((j) => j.status === "done" && !finishedJobIds.has(j.id));
+    newlyDone.forEach((j) => finishedJobIds.add(j.id));
+    if (newlyDone.length && document.getElementById("sessions-list").children.length) findSessions();
+
+    if (data.jobs.some((j) => j.status === "queued" || j.status === "running")) {
+      transcriptionPollTimer = setTimeout(pollTranscription, 2000);
+    }
+  } catch (_err) {
+    transcriptionPollTimer = setTimeout(pollTranscription, 5000);
+  }
+}
+
+function showTranscriptionMeta(data) {
+  const meta = document.getElementById("transcription-meta");
+  const model = document.getElementById("whisper-model").value;
+  const notes = [];
+  if (!data.available) {
+    notes.push("Transcription isn't installed \u2014 run pip install -r requirements.txt, then restart the GUI.");
+  } else if (!data.model_downloaded) {
+    notes.push(`The ${model} speech model downloads by itself the first time you transcribe (once; up to ~3 GB for large-v3, ~1.6 GB for large-v3-turbo).`);
+  }
+  if (document.getElementById("whisper-task").value === "translate" && model === "large-v3-turbo") {
+    notes.push("large-v3-turbo was trained without translation data and translates poorly \u2014 pick medium or large-v3 to translate.");
+  }
+  meta.textContent = notes.join(" ");
+}
+
+async function saveTranscriptionSetting(body) {
+  try {
+    await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch (err) {
+    alert(err.message);
+    loadSettings();
+  }
+  pollTranscription();
+}
+
+document.getElementById("whisper-model").addEventListener("change", (e) => saveTranscriptionSetting({ whisper_model: e.target.value }));
+document.getElementById("whisper-task").addEventListener("change", (e) => saveTranscriptionSetting({ whisper_task: e.target.value }));
+document.getElementById("denoise").addEventListener("change", (e) => saveTranscriptionSetting({ denoise: e.target.value }));
+document.getElementById("whisper-languages").addEventListener("change", (e) => {
+  const langs = e.target.value.split(/[\s,]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+  saveTranscriptionSetting({ whisper_languages: langs });
+});
 
 document.getElementById("btn-find-sessions").addEventListener("click", findSessions);
 document.getElementById("session-date").value = (() => {
@@ -979,7 +1169,7 @@ function activateTab(tabName) {
   // Repeaters and Advanced both edit the same configData in place, but each
   // only re-renders itself on its own edits - re-render whichever tab we're
   // entering so it picks up changes made from the other one.
-  if (tabName === "recordings") fetchAndRenderRecordings();
+  if (tabName === "recordings") { fetchAndRenderRecordings(); pollTranscription(); }
   else if (tabName === "repeaters") renderRepeatersTab();
   else if (tabName === "advanced") renderRoot();
 }
@@ -1031,6 +1221,10 @@ async function loadSettings() {
   document.getElementById("recordings-dir").value = data.recordings_dir || lastKnownRecordingsDir;
   document.getElementById("live-sample-rate").value = data.live_sample_rate || liveSampleRate;
   document.getElementById("session-gap").value = data.session_gap_seconds || 60;
+  document.getElementById("whisper-model").value = data.whisper_model;
+  document.getElementById("whisper-languages").value = (data.whisper_languages || []).join(", ");
+  document.getElementById("whisper-task").value = data.whisper_task;
+  document.getElementById("denoise").value = data.denoise;
   lastKnownRecordingsDir = data.recordings_dir || lastKnownRecordingsDir;
   liveSampleRate = data.live_sample_rate || liveSampleRate;
   livePortBase = data.live_port_base || livePortBase;
