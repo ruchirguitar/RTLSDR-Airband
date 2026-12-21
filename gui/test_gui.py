@@ -114,5 +114,51 @@ class RecordingsEndpoints(unittest.TestCase):
         self.assertEqual(res.status_code, 400)
 
 
+class SessionEndpoints(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.client = app_module.app.test_client()
+        patcher = mock.patch("app.load_state", return_value={"recordings_dir": self.tmpdir.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def touch(self, rel):
+        path = os.path.join(self.tmpdir.name, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").close()
+
+    def test_list_rejects_bad_date(self):
+        self.assertEqual(self.client.get("/api/sessions?date=yesterday").status_code, 400)
+
+    def test_list_reports_missing_ffmpeg_instead_of_failing(self):
+        with mock.patch("sessions.ffmpeg_available", return_value=False):
+            res = self.client.get("/api/sessions?date=2026-12-21")
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.get_json()["ffmpeg"])
+
+    def test_merge_needs_two_clips(self):
+        self.touch("a_20261221_070000.mp3")
+        res = self.client.post("/api/sessions/merge", json={"clips": ["a_20261221_070000.mp3"]})
+        self.assertEqual(res.status_code, 400)
+
+    def test_merge_rejects_traversal(self):
+        self.touch("a_20261221_070000.mp3")
+        res = self.client.post("/api/sessions/merge", json={"clips": ["a_20261221_070000.mp3", "../../etc/passwd"]})
+        self.assertEqual(res.status_code, 403)
+
+    def test_merge_rejects_a_previous_session_as_input(self):
+        self.touch("a_20261221_070000.mp3")
+        self.touch("sessions/a_20261221_070000_session_2.mp3")
+        res = self.client.post("/api/sessions/merge", json={"clips": ["a_20261221_070000.mp3", "sessions/a_20261221_070000_session_2.mp3"]})
+        self.assertEqual(res.status_code, 400)
+
+    def test_merge_rejects_non_audio(self):
+        self.touch("a_20261221_070000.mp3")
+        self.touch("notes_20261221_070100.txt")
+        res = self.client.post("/api/sessions/merge", json={"clips": ["a_20261221_070000.mp3", "notes_20261221_070100.txt"]})
+        self.assertEqual(res.status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()
