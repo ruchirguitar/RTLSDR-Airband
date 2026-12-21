@@ -131,6 +131,15 @@ Whisper can invent a sentence on static or empty audio; the engine's blip filter
 
 Each frequency card has **Remove CTCSS tone · Hz**. CTCSS tones (67–254 Hz) sit above the engine's default 100 Hz highpass, so a tone-coded frequency records a hum under every transmission. Setting the tone writes the channel's `notch` (always as a float — the engine rejects a whole-number `notch`); blank removes it.
 
+## Activity
+
+The **Activity** tab shows how busy each frequency is.
+
+- **Live levels.** For each frequency, a meter shows the signal (bar), the noise floor (shaded) and the squelch threshold (amber line). It's marked ON AIR while squelch is open. **Turn on live levels** adds `stats_filepath` and `stats_update_interval = 1.0` to the active config, so the engine writes its levels to a small file in the system temp folder every second. Press Restart afterwards.
+  - Engines built before `stats_update_interval` existed ignore that key and update every 15 s instead.
+  - The engine reports dBFS only for signal and noise. The squelch line is placed using the same fixed offset between raw level and dBFS.
+- **History.** Per frequency folder: when it was last heard, transmissions today and this week, a by-hour-of-day chart over 7 days, and a per-day chart over 14 days. These are counted from the recording filenames, one clip per transmission, so no audio is decoded and months of recordings stay fast. Times are as written in the filenames: local with `localtime = true`, otherwise UTC.
+
 ## Running unattended
 
 For a PC that records around the clock. The settings are in **Process Control → Running unattended**.

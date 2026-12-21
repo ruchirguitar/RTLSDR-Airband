@@ -14,11 +14,13 @@ import secrets
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 
 import libconf
 from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory, session
 
+import activity
 import config_io
 import search
 import security
@@ -496,6 +498,35 @@ def process_status():
     except OSError:
         status["disk"] = None
     return jsonify(status)
+
+
+# Outside the project folder: the engine rewrites it every second, which
+# shouldn't wear a flash drive or show up in git.
+SUGGESTED_STATS_PATH = os.path.join(tempfile.gettempdir(), "frequency-recorder-stats.txt")
+
+
+@app.get("/api/activity")
+def activity_history():
+    days = min(max(request.args.get("days", 14, type=int), 1), 90)
+    return jsonify({"stations": activity.summarize(load_state()["recordings_dir"], days=days)})
+
+
+@app.get("/api/activity/live")
+def activity_live():
+    with open(safe_config_path(load_state()["active_config"]), encoding="utf-8") as f:
+        stats_path = activity.stats_path_from_config(f.read())
+    result = {
+        "stats_path": stats_path,
+        "suggested_path": SUGGESTED_STATS_PATH,
+        "running": proc_mgr.status()["running"],
+        "age_seconds": None,
+        "channels": [],
+    }
+    if stats_path and os.path.isfile(stats_path):
+        result["age_seconds"] = round(time.time() - os.path.getmtime(stats_path), 1)
+        with open(stats_path, encoding="utf-8", errors="replace") as f:
+            result["channels"] = activity.live_levels(f.read())
+    return jsonify(result)
 
 
 @app.get("/api/storage")
