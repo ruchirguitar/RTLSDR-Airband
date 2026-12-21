@@ -386,3 +386,44 @@ class StorageEndpoint(unittest.TestCase):
         self.assertFalse(app_module.proc_mgr.auto_restart)
         self.client.post("/api/settings", json={"auto_restart_engine": True})
         self.assertTrue(app_module.proc_mgr.auto_restart)
+
+
+class ActivityEndpoints(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        state_path = os.path.join(self.tmp.name, "state.json")
+        app_module.settings_store.save(state_path, dict(app_module.settings_store.load(state_path),
+                                                        recordings_dir=self.tmp.name, active_config="live.conf"))
+        for name, value in (("STATE_PATH", state_path), ("CONFIGS_DIR", self.tmp.name)):
+            patcher = mock.patch.object(app_module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.client = app_module.app.test_client()
+        self.stats = os.path.join(self.tmp.name, "stats.txt")
+
+    def write_config(self, with_stats):
+        with open(os.path.join(self.tmp.name, "live.conf"), "w") as f:
+            f.write((f'stats_filepath = "{self.stats}";\n' if with_stats else "") + "devices: ();\n")
+
+    def test_live_reports_not_configured_with_a_suggested_path(self):
+        self.write_config(False)
+        data = self.client.get("/api/activity/live").get_json()
+        self.assertIsNone(data["stats_path"])
+        self.assertTrue(data["suggested_path"].endswith("frequency-recorder-stats.txt"))
+
+    def test_live_reads_the_stats_file_named_in_the_config(self):
+        self.write_config(True)
+        with open(self.stats, "w") as f:
+            f.write('channel_signal_level{freq="145.500"}\t5.0\nchannel_squelch_level{freq="145.500"}\t4.0\n')
+        data = self.client.get("/api/activity/live").get_json()
+        self.assertEqual(data["stats_path"], self.stats)
+        self.assertEqual([(c["freq"], c["open"]) for c in data["channels"]], [("145.500", True)])
+        self.assertIsNotNone(data["age_seconds"])
+
+    def test_history_endpoint(self):
+        os.makedirs(os.path.join(self.tmp.name, "145.500"))
+        self.write_config(False)
+        data = self.client.get("/api/activity?days=7").get_json()
+        self.assertEqual([s["station"] for s in data["stations"]], ["145.500"])
+        self.assertEqual(len(data["stations"][0]["daily"]), 7)

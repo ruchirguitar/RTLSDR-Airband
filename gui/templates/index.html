@@ -38,6 +38,7 @@
 <nav class="tabs">
   <button class="tab-btn active" data-tab="repeaters">Frequencies</button>
   <button class="tab-btn" data-tab="recordings">Recordings</button>
+  <button class="tab-btn" data-tab="activity">Activity</button>
   <button class="tab-btn" data-tab="process">Process Control</button>
   <button class="tab-btn" data-tab="advanced">Advanced</button>
   <button class="tab-btn" data-tab="raw">Raw Config</button>
@@ -129,6 +130,17 @@
       <p class="muted">"Open folder" opens it in the file manager on whichever machine is running this GUI — only useful when that's the same machine you're looking at, not over an SSH tunnel.</p>
       <p class="muted" id="recordings-meta"></p>
       <div id="recordings-list"></div>
+    </div>
+  </section>
+
+  <section id="tab-activity" class="tab-panel">
+    <div class="panel">
+      <div class="panel-head"><h2>Live levels</h2><span class="muted" id="live-levels-meta"></span></div>
+      <div id="live-levels"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Activity</h2><span class="muted">Transmissions recorded per frequency, from the recordings folder</span></div>
+      <div id="activity-history" class="activity-grid"></div>
     </div>
   </section>
 
@@ -260,6 +272,8 @@
     <div class="panel">
       <h2>Search &amp; other devices</h2>
       <dl>
+        <dt>Activity tab</dt>
+        <dd><strong>Live levels</strong> shows each frequency's signal against its squelch line, ON AIR while it's open (press <em>Turn on live levels</em> once, then Restart). Below that, how busy each frequency has been: last heard, today, this week, and which hours are busiest.</dd>
         <dt>Search transcripts</dt>
         <dd>On the Recordings tab. Finds a word or callsign in every net you've transcribed; spacing is ignored, so <code>VU2 2PR</code> finds <code>VU22PR</code>. <strong>Play</strong> plays just that transmission.</dd>
         <dt>Using it from your phone</dt>

@@ -1275,6 +1275,155 @@ document.getElementById("session-date").value = (() => {
 // ================================================================
 // Tabs
 // ================================================================
+// ================================================================
+// Activity tab
+// ================================================================
+const LEVEL_FLOOR_DBFS = -80;
+let activityLiveTimer = null;
+let activityHistoryTimer = null;
+
+function startActivityPolling() {
+  stopActivityPolling();
+  refreshLiveLevels();
+  refreshActivityHistory();
+  activityLiveTimer = setInterval(refreshLiveLevels, 1500);
+  activityHistoryTimer = setInterval(refreshActivityHistory, 60000);
+}
+function stopActivityPolling() {
+  clearInterval(activityLiveTimer);
+  clearInterval(activityHistoryTimer);
+}
+
+function levelPercent(dbfs) {
+  if (dbfs === null || dbfs === undefined) return 0;
+  return Math.max(0, Math.min(100, (dbfs - LEVEL_FLOOR_DBFS) / -LEVEL_FLOOR_DBFS * 100));
+}
+
+function makeLevelRow(ch) {
+  const row = makeEl("div", "level-row" + (ch.open ? " open" : ""));
+  const name = makeEl("div", "level-name");
+  name.appendChild(makeEl("strong", null, ch.label || ch.freq));
+  name.appendChild(makeEl("small", null, ch.label ? `${ch.freq} MHz` : "MHz"));
+  row.appendChild(name);
+  const meter = makeEl("div", "level-meter");
+  meter.title = `signal ${ch.signal_dbfs} dBFS \u00b7 noise ${ch.noise_dbfs} dBFS` + (ch.squelch_dbfs !== null ? ` \u00b7 squelch opens at ${ch.squelch_dbfs} dBFS` : "");
+  const noise = makeEl("div", "level-noise");
+  noise.style.width = levelPercent(ch.noise_dbfs) + "%";
+  const signal = makeEl("div", "level-signal");
+  signal.style.width = levelPercent(ch.signal_dbfs) + "%";
+  meter.appendChild(noise);
+  meter.appendChild(signal);
+  if (ch.squelch_dbfs !== null) {
+    const mark = makeEl("div", "level-squelch");
+    mark.style.left = levelPercent(ch.squelch_dbfs) + "%";
+    meter.appendChild(mark);
+  }
+  row.appendChild(meter);
+  row.appendChild(makeEl("span", "level-badge", ch.open ? "ON AIR" : `${Math.round(ch.signal_dbfs ?? LEVEL_FLOOR_DBFS)} dBFS`));
+  return row;
+}
+
+async function enableLiveLevels(path) {
+  configData.stats_filepath = scalar("string", path);
+  configData.stats_update_interval = scalar("float", 1.0);
+  try {
+    await saveConfig();
+    alert("Live levels are turned on in this config. Press Restart (or Start) for the engine to begin writing them.");
+  } catch (err) {
+    alert(err.message);
+  }
+  refreshLiveLevels();
+}
+
+async function refreshLiveLevels() {
+  const box = document.getElementById("live-levels");
+  const meta = document.getElementById("live-levels-meta");
+  let data;
+  try {
+    data = await api("/api/activity/live");
+  } catch (err) {
+    meta.textContent = err.message;
+    return;
+  }
+  box.innerHTML = "";
+  if (!data.stats_path) {
+    meta.textContent = "";
+    box.appendChild(makeEl("p", "muted", "See each frequency's signal against its squelch level as it happens. This asks the engine to write its levels to a small file every second."));
+    const btn = makeEl("button", "primary", "Turn on live levels");
+    btn.onclick = () => enableLiveLevels(data.suggested_path);
+    box.appendChild(btn);
+    return;
+  }
+  if (!data.running) {
+    meta.textContent = "Engine stopped";
+  } else if (data.age_seconds === null) {
+    meta.textContent = "Waiting for the engine's first update\u2026 (needs a Restart after turning this on)";
+  } else if (data.age_seconds > 20) {
+    meta.textContent = `No update for ${Math.round(data.age_seconds)} s`;
+  } else {
+    meta.textContent = "Bar = signal \u00b7 shaded = noise \u00b7 line = squelch level";
+  }
+  if (data.running) data.channels.forEach((ch) => box.appendChild(makeLevelRow(ch)));
+}
+
+function stampToDate(stamp) {
+  // Filenames are in the engine's clock: local time with localtime = true, else UTC.
+  const y = +stamp.slice(0, 4), mo = +stamp.slice(4, 6) - 1, d = +stamp.slice(6, 8);
+  const h = +stamp.slice(9, 11), mi = +stamp.slice(11, 13), s = +stamp.slice(13, 15);
+  const local = configData.localtime && configData.localtime.value === true;
+  return local ? new Date(y, mo, d, h, mi, s) : new Date(Date.UTC(y, mo, d, h, mi, s));
+}
+
+function timeAgo(date) {
+  const minutes = Math.round((Date.now() - date.getTime()) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h ago`;
+  return `${Math.round(minutes / 1440)} days ago`;
+}
+
+function makeBars(values, labels, title) {
+  const wrap = makeEl("div", "bars-wrap");
+  wrap.appendChild(makeEl("small", "muted", title));
+  const bars = makeEl("div", "bars");
+  const max = Math.max(1, ...values);
+  values.forEach((v, i) => {
+    const bar = makeEl("div", "bar");
+    bar.style.height = `${Math.max(v ? 6 : 2, (v / max) * 100)}%`;
+    if (!v) bar.classList.add("empty");
+    bar.title = `${labels[i]}: ${v}`;
+    bars.appendChild(bar);
+  });
+  wrap.appendChild(bars);
+  return wrap;
+}
+
+async function refreshActivityHistory() {
+  const grid = document.getElementById("activity-history");
+  let data;
+  try {
+    data = await api("/api/activity?days=14");
+  } catch (err) {
+    grid.textContent = err.message;
+    return;
+  }
+  grid.innerHTML = "";
+  if (!data.stations.length) {
+    grid.appendChild(makeEl("p", "muted", "Nothing recorded yet. Frequencies appear here once they have a recordings folder."));
+    return;
+  }
+  data.stations.forEach((s) => {
+    const card = makeEl("div", "activity-card");
+    card.appendChild(makeEl("strong", null, s.label ? `${s.label} \u00b7 ${s.station}` : s.station));
+    const heard = s.last_heard ? `Last heard ${timeAgo(stampToDate(s.last_heard))}` : "Not heard in 14 days";
+    card.appendChild(makeEl("p", "muted", `${heard} \u00b7 ${s.today} today \u00b7 ${s.week} this week`));
+    const hours = [...Array(24).keys()].map((h) => `${String(h).padStart(2, "0")}:00`);
+    card.appendChild(makeBars(s.hourly, hours, "By hour of day, last 7 days"));
+    card.appendChild(makeBars(s.daily.map((d) => d.count), s.daily.map((d) => d.date), "Per day, last 14 days"));
+    grid.appendChild(card);
+  });
+}
+
 function activateTab(tabName) {
   const btn = document.querySelector(`.tab-btn[data-tab="${tabName}"]`);
   if (!btn) return;
@@ -1287,8 +1436,10 @@ function activateTab(tabName) {
   // Repeaters and Advanced both edit the same configData in place, but each
   // only re-renders itself on its own edits - re-render whichever tab we're
   // entering so it picks up changes made from the other one.
+  if (tabName === "activity") startActivityPolling();
+  else stopActivityPolling();
   if (tabName === "recordings") { fetchAndRenderRecordings(); pollTranscription(); }
-  if (tabName === "process") refreshStorage();
+  else if (tabName === "process") refreshStorage();
   else if (tabName === "repeaters") renderRepeatersTab();
   else if (tabName === "advanced") renderRoot();
 }
