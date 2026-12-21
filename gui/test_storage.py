@@ -15,7 +15,7 @@ class Retention(unittest.TestCase):
         self.base = self.tmp.name
 
     def touch(self, rel, size=1000):
-        path = os.path.join(self.base, rel)
+        path = os.path.join(self.base, *rel.split("/"))  # native separators, as os.walk returns them
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
             f.write(b"x" * size)
