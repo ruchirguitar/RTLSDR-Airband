@@ -131,6 +131,16 @@ Whisper can invent a sentence on static or empty audio; the engine's blip filter
 
 Each frequency card has **Remove CTCSS tone · Hz**. CTCSS tones (67–254 Hz) sit above the engine's default 100 Hz highpass, so a tone-coded frequency records a hum under every transmission. Setting the tone writes the channel's `notch` (always as a float — the engine rejects a whole-number `notch`); blank removes it.
 
+## On a phone
+
+On screens narrower than 640 px:
+- The Start / Restart / Stop bar stays pinned at the top while you scroll.
+- Tabs sit in one row you can swipe sideways.
+- Cards, settings and the Advanced editor stack in one column.
+- Inputs use 16 px text so phones don't zoom in when you tap one.
+
+Open it from the phone with `--lan` and a password; see *Access from other devices*.
+
 ## Activity
 
 The **Activity** tab shows how busy each frequency is.
