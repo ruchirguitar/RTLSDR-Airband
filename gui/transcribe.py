@@ -16,6 +16,7 @@ import threading
 import time
 import uuid
 
+import platform_compat
 import sessions
 
 MODEL_CHOICES = ("small", "medium", "large-v3-turbo", "large-v3")
@@ -89,7 +90,7 @@ def decode_for_whisper(path, denoise):
     if DENOISE_FILTERS[denoise]:
         cmd += ["-af", DENOISE_FILTERS[denoise]]
     cmd += ["-f", "s16le", "-ac", "1", "-ar", str(sessions.SAMPLE_RATE), "-"]
-    result = subprocess.run(cmd, capture_output=True)
+    result = subprocess.run(cmd, capture_output=True, **platform_compat.no_window())
     if result.returncode != 0:
         raise RuntimeError(f"Could not decode {os.path.basename(path)}: {result.stderr.decode(errors='replace').strip()}")
     return np.frombuffer(result.stdout, dtype=np.int16).astype(np.float32) / 32768.0
@@ -108,7 +109,7 @@ def transcribe_session(model, base_dir, session_rel, task, denoise, languages, p
     hardware."""
     started = time.time()
     session_path = os.path.join(base_dir, session_rel)
-    with open(os.path.splitext(session_path)[0] + ".json") as f:
+    with open(os.path.splitext(session_path)[0] + ".json", encoding="utf-8") as f:
         sidecar = json.load(f)
     audio = decode_for_whisper(session_path, denoise)
     rate = sessions.SAMPLE_RATE
@@ -144,7 +145,7 @@ def transcribe_session(model, base_dir, session_rel, task, denoise, languages, p
     txt_rel, json_rel = output_names(session_rel, task, denoise)
     with open(os.path.join(base_dir, txt_rel) + ".tmp", "w", encoding="utf-8") as f:
         f.write("\n".join(format_line(r) for r in results) + "\n")
-    os.replace(os.path.join(base_dir, txt_rel) + ".tmp", os.path.join(base_dir, txt_rel))
+    platform_compat.replace(os.path.join(base_dir, txt_rel) + ".tmp", os.path.join(base_dir, txt_rel))
     with open(os.path.join(base_dir, json_rel) + ".tmp", "w", encoding="utf-8") as f:
         json.dump({
             "session_file": os.path.basename(session_rel),
@@ -155,7 +156,7 @@ def transcribe_session(model, base_dir, session_rel, task, denoise, languages, p
             **stats,
             "transmissions": results,
         }, f, ensure_ascii=False, indent=2)
-    os.replace(os.path.join(base_dir, json_rel) + ".tmp", os.path.join(base_dir, json_rel))
+    platform_compat.replace(os.path.join(base_dir, json_rel) + ".tmp", os.path.join(base_dir, json_rel))
     return txt_rel, json_rel, stats
 
 

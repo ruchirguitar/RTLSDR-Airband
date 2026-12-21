@@ -88,7 +88,7 @@ class MergeEndToEnd(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.tmp.name, output_rel)))
         self.assertIn("/sessions/", output_rel)
 
-        with open(os.path.join(self.tmp.name, sidecar_rel)) as f:
+        with open(os.path.join(self.tmp.name, sidecar_rel), encoding="utf-8") as f:
             sidecar = json.load(f)
         first, second = sidecar["transmissions"]
         self.assertEqual(first["offset_seconds"], 0.0)
@@ -121,7 +121,7 @@ class MergeEndToEnd(unittest.TestCase):
         self.assertTrue(evening[0]["output"].startswith("145.400/2026/12/21/sessions/"))
         output_rel, sidecar_rel, count = sessions.merge_clips(self.tmp.name, evening[0]["clips"])
         self.assertEqual((output_rel, count), (evening[0]["output"], 3))
-        with open(os.path.join(self.tmp.name, sidecar_rel)) as f:
+        with open(os.path.join(self.tmp.name, sidecar_rel), encoding="utf-8") as f:
             stamps = [tx["original_timestamp"] for tx in json.load(f)["transmissions"]]
         self.assertEqual(stamps, ["20261221_235950", "20261222_000005", "20261222_000015"])
 

@@ -1,0 +1,36 @@
+name: GUI tests
+
+on:
+  push:
+    branches: [main]
+    paths: ['gui/**', '.github/workflows/gui_tests.yml']
+  pull_request:
+    paths: ['gui/**', '.github/workflows/gui_tests.yml']
+  workflow_dispatch:
+
+jobs:
+  gui_tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ['3.10', '3.13']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: gui
+    steps:
+    - uses: actions/checkout@v6
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python }}
+        cache: pip
+        cache-dependency-path: gui/requirements.txt
+
+    - name: Install requirements
+      run: python -m pip install -r requirements.txt
+
+    - name: Unit tests
+      run: python -m unittest discover -s . -p "test_*.py" -v

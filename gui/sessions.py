@@ -23,6 +23,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
+import platform_compat
+
 SAMPLE_RATE = 16000  # Whisper's native rate - everything is decoded to this
 SESSIONS_DIRNAME = "sessions"
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".ogg"}
@@ -124,6 +126,7 @@ def decode_pcm(path):
     result = subprocess.run(
         [ffmpeg_exe(), "-v", "error", "-nostdin", "-i", path, "-f", "s16le", "-ac", "1", "-ar", str(SAMPLE_RATE), "-"],
         capture_output=True,
+        **platform_compat.no_window(),
     )
     if result.returncode != 0:
         raise RuntimeError(f"Could not decode {os.path.basename(path)}: {result.stderr.decode(errors='replace').strip()}")
@@ -287,7 +290,7 @@ def merge_clips(base_dir, clip_rels):
         encoder = subprocess.Popen(
             [ffmpeg_exe(), "-v", "error", "-nostdin", "-y", "-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", "1", "-i", "-",
              "-c:a", "libmp3lame", "-q:a", "6", "-f", "mp3", tmp_path],
-            stdin=subprocess.PIPE, stderr=encoder_log,
+            stdin=subprocess.PIPE, stderr=encoder_log, **platform_compat.no_window(),
         )
         try:
             offset = 0.0
@@ -318,7 +321,7 @@ def merge_clips(base_dir, clip_rels):
                 os.remove(tmp_path)
             raise
 
-    os.replace(tmp_path, output_path)
+    platform_compat.replace(tmp_path, output_path)
     sidecar = {
         "session_file": os.path.basename(output_path),
         "sample_rate": SAMPLE_RATE,
@@ -326,8 +329,8 @@ def merge_clips(base_dir, clip_rels):
         "timestamp_basis": "original_timestamp is as written in each clip's filename by rtl_airband: UTC unless the config sets localtime = true",
         "transmissions": transmissions,
     }
-    with open(sidecar_path + ".tmp", "w") as f:
+    with open(sidecar_path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(sidecar, f, indent=2)
-    os.replace(sidecar_path + ".tmp", sidecar_path)
+    platform_compat.replace(sidecar_path + ".tmp", sidecar_path)
 
     return output_rel, os.path.relpath(sidecar_path, base_dir).replace(os.sep, "/"), len(transmissions)

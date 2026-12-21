@@ -22,6 +22,7 @@ from flask import Flask, Response, abort, jsonify, redirect, request, send_from_
 
 import activity
 import config_io
+import platform_compat
 import search
 import security
 import sessions
@@ -32,6 +33,9 @@ from live_audio import LiveAudioManager
 from process_manager import ProcessManager
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# Where an installer puts its own copy of rtl_airband, used when the binary
+# setting is a bare name that isn't on PATH.
+ENGINE_DIR = os.path.join(BASE_DIR, "engine")
 CONFIGS_DIR = os.path.join(BASE_DIR, "configs")
 STATE_PATH = os.environ.get("FREQUENCY_RECORDER_STATE") or os.path.join(BASE_DIR, "state.json")
 DEFAULT_RECORDINGS_DIR = os.path.expanduser("~/airband-recordings")
@@ -74,6 +78,10 @@ def save_state(state):
 @app.errorhandler(ValueError)
 def bad_request(e):
     return jsonify({"error": str(e)}), 400
+
+
+def engine_binary(state):
+    return platform_compat.find_engine(state.get("binary_path") or "rtl_airband", ENGINE_DIR)
 
 
 def safe_config_path(filename):
@@ -153,7 +161,7 @@ def create_config():
     path = safe_config_path(filename)
     if os.path.exists(path):
         return jsonify({"error": "A config with that name already exists"}), 409
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(config_io.starter_config_text(load_state()["recordings_dir"]))
     return jsonify({"ok": True, "filename": filename})
 
@@ -172,7 +180,7 @@ def select_config():
 def get_config():
     state = load_state()
     path = safe_config_path(state["active_config"])
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         text = f.read()
     try:
         data = config_io.parse_text(text)
@@ -217,7 +225,7 @@ def save_raw_config():
         config_io.parse_text(text)  # validate syntax before writing
     except libconf.ConfigParseError as e:
         return jsonify({"error": f"Syntax error: {e}"}), 400
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(text)
     return jsonify({"ok": True})
 
@@ -417,7 +425,7 @@ def merge_session():
             abort(403)
         if not os.path.isfile(full) or os.path.splitext(full)[1].lower() not in AUDIO_EXTENSIONS:
             return jsonify({"error": f"Not a recording: {rel}"}), 400
-        if sessions.SESSIONS_DIRNAME in rel.split("/"):
+        if sessions.SESSIONS_DIRNAME in re.split(r"[\\/]", rel):
             return jsonify({"error": "A merged session can't be merged again"}), 400
     if not sessions.ffmpeg_available():
         return jsonify({"error": "ffmpeg is not available - run: pip install -r requirements.txt"}), 400
@@ -452,7 +460,7 @@ def submit_transcription():
         full = safe_recordings_subpath(base_dir, session_rel)
     except ValueError:
         abort(403)
-    if (not full.endswith(".mp3") or sessions.SESSIONS_DIRNAME not in session_rel.split("/")
+    if (not full.endswith(".mp3") or sessions.SESSIONS_DIRNAME not in re.split(r"[\\/]", session_rel)
             or not os.path.isfile(full) or not os.path.isfile(os.path.splitext(full)[0] + ".json")):
         return jsonify({"error": "Only a merged net session can be transcribed"}), 400
     if not transcribe.whisper_available():
@@ -557,7 +565,7 @@ def process_start():
     state = load_state()
     config_path = safe_config_path(state["active_config"])
     try:
-        proc_mgr.start(state.get("binary_path", "rtl_airband"), config_path)
+        proc_mgr.start(engine_binary(state), config_path)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 400
     return jsonify({"ok": True})
@@ -574,7 +582,7 @@ def process_restart():
     state = load_state()
     config_path = safe_config_path(state["active_config"])
     try:
-        proc_mgr.restart(state.get("binary_path", "rtl_airband"), config_path)
+        proc_mgr.restart(engine_binary(state), config_path)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 400
     return jsonify({"ok": True})
@@ -598,12 +606,23 @@ if __name__ == "__main__":
     retention_worker.start()
     if state["start_engine_on_launch"]:
         try:
-            proc_mgr.start(state["binary_path"], safe_config_path(state["active_config"]))
+            proc_mgr.start(engine_binary(state), safe_config_path(state["active_config"]))
         except (RuntimeError, ValueError) as e:
             print(f"Could not start the engine at launch: {e}")
 
     def shut_down(signum, _frame):
-        proc_mgr.stop()  # end the engine cleanly so its open recording is closed properly
         raise SystemExit(0)
-    signal.signal(signal.SIGTERM, shut_down)
-    app.run(host="0.0.0.0" if args.lan else "127.0.0.1", port=args.port, debug=False)
+    signal.signal(signal.SIGTERM, shut_down)  # systemd, kill
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, shut_down)  # Ctrl+Break, or closing the console, on Windows
+    host = "0.0.0.0" if args.lan else "127.0.0.1"
+    try:
+        try:
+            from waitress import serve
+        except ImportError:
+            app.run(host=host, port=args.port, debug=False)
+        else:
+            print(f"Frequency Recorder: http://{'localhost' if host == '127.0.0.1' else host}:{args.port}/")
+            serve(app, host=host, port=args.port, threads=16)
+    finally:
+        proc_mgr.stop()  # end the engine cleanly so its open recording is closed properly

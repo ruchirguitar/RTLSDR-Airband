@@ -14,6 +14,8 @@ import subprocess
 import threading
 import time
 
+import platform_compat
+
 LOG_MAXLEN = 2000
 BACKOFF_SECONDS = (5, 10, 30, 60)
 STABLE_RUN_SECONDS = 300  # a run this long resets the backoff
@@ -37,8 +39,12 @@ def _is_config_error(lines):
 
 
 class ProcessManager:
-    def __init__(self, backoff=BACKOFF_SECONDS):
+    def __init__(self, backoff=BACKOFF_SECONDS, stop_by_closing_stdin=platform_compat.IS_WINDOWS):
         self._proc = None
+        # Windows has no SIGTERM (send_signal kills outright, cutting off the
+        # recording being written), so there the engine treats its stdin pipe
+        # closing as the request to stop and finish its files.
+        self._stop_by_closing_stdin = stop_by_closing_stdin
         self._reader_thread = None
         # (sequence number, line): the number keeps counting after old lines
         # fall off the end, so a client's cursor stays meaningful.
@@ -111,18 +117,16 @@ class ProcessManager:
         self._last_exit_code = None
         self._run_lines = []
         try:
-            # -F: stay in the foreground (no waterfall TUI) so this stays our
-            # direct child - without it rtl_airband double-forks into a daemon
-            # and the process we're watching exits(0) immediately, leaving us
-            # tracking a dead PID while the real engine runs on, untracked.
             proc = subprocess.Popen(
-                [binary_path, "-F", "-c", config_path],
+                platform_compat.engine_command(binary_path, config_path),
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
                 encoding="utf-8",
                 errors="replace",  # one odd byte must not kill the log reader
                 bufsize=1,
+                **platform_compat.no_window(),
             )
         except (FileNotFoundError, PermissionError) as e:
             raise RuntimeError(f"Binary not found or not executable: {binary_path}") from e
@@ -144,6 +148,10 @@ class ProcessManager:
         finally:
             proc.wait()
             proc.stdout.close()
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
             with self._lock:
                 self._last_exit_code = proc.returncode
                 self._append_locked(f"[process exited with code {proc.returncode}]")
@@ -198,7 +206,13 @@ class ProcessManager:
             self._problem = None
             proc, reader = self._proc, self._reader_thread
         if proc is not None and proc.poll() is None:
-            proc.send_signal(signal.SIGTERM)
+            if self._stop_by_closing_stdin:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            else:
+                proc.send_signal(signal.SIGTERM)
             try:
                 proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:

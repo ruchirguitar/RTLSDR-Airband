@@ -64,7 +64,7 @@ class History(unittest.TestCase):
         day = stamp[:8]
         folder = os.path.join(self.base, station, day[:4], day[4:6], day[6:8])
         os.makedirs(folder, exist_ok=True)
-        open(os.path.join(folder, f"{station}_{label}_{stamp}.mp3"), "w").close()
+        open(os.path.join(folder, f"{station}_{label}_{stamp}.mp3"), "w", encoding="utf-8").close()
 
     def test_counts_per_frequency_day_and_hour(self):
         for stamp in ("20261221_071500", "20261221_071530", "20261221_190000", "20261220_071500", "20261201_071500"):
@@ -72,7 +72,7 @@ class History(unittest.TestCase):
         self.clip("145.400", "20261219_210000", label="Net")
         sessions_dir = os.path.join(self.base, "145.500", "2026", "12", "21", "sessions")
         os.makedirs(sessions_dir)
-        open(os.path.join(sessions_dir, "145.500_2m_FM_calling_20261221_071500_session_2.mp3"), "w").close()
+        open(os.path.join(sessions_dir, "145.500_2m_FM_calling_20261221_071500_session_2.mp3"), "w", encoding="utf-8").close()
 
         stations = {s["station"]: s for s in activity.summarize(self.base, days=14, now=NOW)}
         calling = stations["145.500"]
@@ -96,7 +96,7 @@ class History(unittest.TestCase):
     def test_flat_folders_without_dated_subfolders_are_counted(self):
         folder = os.path.join(self.base, "145.500")
         os.makedirs(folder)
-        open(os.path.join(folder, "145.500_20261221_101010.mp3"), "w").close()
+        open(os.path.join(folder, "145.500_20261221_101010.mp3"), "w", encoding="utf-8").close()
         stations = activity.summarize(self.base, days=14, now=NOW)
         self.assertEqual((stations[0]["today"], stations[0]["label"]), (1, None))
 
