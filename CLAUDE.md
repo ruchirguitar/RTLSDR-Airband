@@ -73,6 +73,18 @@ Key CMake flags (all in `src/CMakeLists.txt`):
 
 `RTLSDR`, `SOAPYSDR`, `PULSEAUDIO`, and `PROFILING` are hard requirements when ON: if the library is not found, CMake fails at configure time. Pass `-D<FLAG>=OFF` to build without it.
 
+### Windows (MSYS2 / MinGW-w64)
+
+The engine also builds natively on Windows in an MSYS2 **UCRT64** shell; `.github/workflows/windows_build.yml` is the reference (package list, configure flags, and how the exe is bundled with its DLLs). Configure with `-DPULSEAUDIO=OFF -DPLATFORM=generic`.
+
+- Windows-only code sits behind `#ifdef _WIN32`. Stand-in POSIX headers (syslog to stderr, Winsock wrappers, BSD timeval macros) are in `src/win32/`, which only the Windows build puts on the include path.
+- There is no fork/daemon mode on Windows; it always runs in the foreground.
+- To stop it cleanly, send Ctrl+C or Ctrl+Break, or close its stdin when stdin is a pipe. Closing stdin is how the GUI stops it.
+- Input drivers are looked up from a fixed table rather than with `dlsym`.
+- `test_udp_stream.cpp` is skipped on Windows because it depends on POSIX socket behaviour.
+- Open files that hold audio in binary mode (`"wb"`). Text mode on Windows corrupts MP3s.
+- RTL-SDR dongles need the WinUSB driver (installed with Zadig) before librtlsdr can open them.
+
 ## Code Formatting and Pre-commit
 
 Uses clang-format with Chromium style (indent=4, column limit=200, config in `.clang-format`). The version is pinned only in the `dev` group of `pyproject.toml` (locked in `uv.lock`); the pre-commit hook, the `code_formatting.yml` workflow, and VS Code all run that copy via `uv`, never a distro `clang-format-N`. The dependency is skipped on armv6l (no wheel), so the hook cannot run there. To change the version, edit the pin, run `uv lock`, then `pre-commit run clang-format --all-files`.
