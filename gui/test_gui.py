@@ -224,3 +224,65 @@ class TranscriptionEndpoints(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HamBandStarterConfig(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.configs = os.path.join(self.tmp.name, "configs")
+        os.mkdir(self.configs)
+        for name, value in (("CONFIGS_DIR", self.configs), ("STATE_PATH", os.path.join(self.tmp.name, "state.json"))):
+            patcher = mock.patch.object(app_module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.client = app_module.app.test_client()
+
+    def channel(self, text):
+        device = config_io.parse_text(text)["devices"][0]
+        return device, device["channels"][0]
+
+    def test_starter_is_2m_fm_recording_per_frequency_in_local_time(self):
+        text = config_io.starter_config_text("/data/recs")
+        device, ch = self.channel(text)
+        self.assertEqual(ch["modulation"], {"__scalar__": True, "type": "string", "value": "nfm"})
+        self.assertEqual(ch["freq"]["type"], "float")
+        self.assertTrue(144 <= ch["freq"]["value"] <= 146)
+        self.assertLess(abs(ch["freq"]["value"] - device["centerfreq"]["value"]), 1.0)
+        out = ch["outputs"][0]
+        self.assertEqual(out["type"]["value"], "file")
+        self.assertEqual(out["directory"]["value"], "/data/recs/145.500")
+        self.assertTrue(out["split_on_transmission"]["value"])
+        self.assertTrue(config_io.parse_text(text)["localtime"]["value"])
+
+    def test_fresh_install_opens_the_ham_config(self):
+        data = self.client.get("/api/config").get_json()
+        self.assertEqual(data["filename"], app_module.STARTER_CONFIG)
+        self.assertIsNone(data["error"])
+        _, ch = self.channel(data["raw"])
+        self.assertEqual(ch["modulation"]["value"], "nfm")
+
+    def test_new_config_starts_from_the_ham_template(self):
+        self.assertEqual(self.client.post("/api/configs", json={"filename": "club"}).status_code, 200)
+        with open(os.path.join(self.configs, "club.conf")) as f:
+            _, ch = self.channel(f.read())
+        self.assertEqual(ch["modulation"]["value"], "nfm")
+
+
+class SearchEndpoint(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.object(app_module, "load_state", return_value={"recordings_dir": self.tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = app_module.app.test_client()
+
+    def test_bad_date_is_rejected(self):
+        self.assertEqual(self.client.get("/api/search?q=x&from=21-12-2026").status_code, 400)
+
+    def test_passes_query_and_dates_through(self):
+        with mock.patch.object(app_module.search, "search_transcripts", return_value=[]) as fake:
+            data = self.client.get("/api/search?q=VU22PR&from=2026-12-01&to=2026-12-31").get_json()
+        fake.assert_called_once_with(self.tmp.name, "VU22PR", date_from="2026-12-01", date_to="2026-12-31")
+        self.assertEqual(data, {"hits": [], "limit_reached": False})

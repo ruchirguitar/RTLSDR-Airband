@@ -1,21 +1,26 @@
 """
 RTLSDR-Airband config editor + process manager GUI.
 
-Run with:  python3 app.py
-Then open  http://127.0.0.1:5050
+Run with:  python3 app.py           (this computer only)
+      or:  python3 app.py --lan     (also other devices; they need a password)
+Then open  http://localhost:5050
 """
+import argparse
 import base64
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import time
 
 import libconf
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory, session
 
 import config_io
+import search
+import security
 import sessions
 import transcribe
 from live_audio import LiveAudioManager
@@ -33,10 +38,16 @@ DEFAULT_LIVE_SAMPLE_RATE = 16000  # matches WAVE_RATE for an -DNFM=ON build; 800
 
 app = Flask(__name__, static_folder="static", template_folder="templates")
 app.json.sort_keys = False
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Strict",
+    PERMANENT_SESSION_LIFETIME=30 * 24 * 3600,
+)
 proc_mgr = ProcessManager()
 live_mgr = LiveAudioManager()
 transcription_jobs = transcribe.TranscriptionJobs()
 
+STARTER_CONFIG = "ham_2m_fm.conf"
 VALID_FILENAME = re.compile(r"^[A-Za-z0-9_.-]+\.conf$")
 
 
@@ -46,7 +57,7 @@ def load_state():
             state = json.load(f)
     else:
         state = {}
-    state.setdefault("active_config", "basic_multichannel.conf")
+    state.setdefault("active_config", STARTER_CONFIG)
     state.setdefault("binary_path", "rtl_airband")
     state.setdefault("recordings_dir", DEFAULT_RECORDINGS_DIR)
     state.setdefault("live_sample_rate", DEFAULT_LIVE_SAMPLE_RATE)
@@ -55,6 +66,11 @@ def load_state():
     state.setdefault("whisper_languages", list(transcribe.DEFAULT_LANGUAGES))
     state.setdefault("whisper_task", "transcribe")
     state.setdefault("denoise", "off")
+    if state["active_config"] == STARTER_CONFIG:
+        starter = os.path.join(CONFIGS_DIR, STARTER_CONFIG)
+        if not os.path.exists(starter):
+            with open(starter, "w") as f:
+                f.write(config_io.starter_config_text(state["recordings_dir"]))
     return state
 
 
@@ -70,6 +86,53 @@ def safe_config_path(filename):
     if not path.startswith(CONFIGS_DIR + os.sep):
         raise ValueError("Invalid config filename")
     return path
+
+
+@app.before_request
+def guard_access():
+    state = load_state()
+    if state.get("secret_key"):
+        app.secret_key = state["secret_key"]
+    password_set = bool(state.get("password_hash"))
+    logged_in = password_set and bool(app.secret_key) and session.get("auth") == security.session_token(state)
+    denied = security.access_decision(
+        request.method, request.path, request.host, request.headers.get("Origin"),
+        request.remote_addr, password_set, logged_in)
+    if denied is None:
+        return None
+    status, reason = denied
+    if request.path.startswith(("/api/", "/audio/")):
+        return jsonify({"error": reason}), status
+    if status == 401:
+        return redirect("/login")
+    return Response(reason, status, mimetype="text/plain")
+
+
+def login_html(error=""):
+    with open(os.path.join(app.root_path, app.template_folder, "login.html"), encoding="utf-8") as f:
+        return f.read().replace("<!--ERROR-->", error)
+
+
+@app.get("/login")
+def login_page():
+    return login_html()
+
+
+@app.post("/login")
+def login():
+    state = load_state()
+    if not security.password_matches(state, request.form.get("password")):
+        time.sleep(security.FAILED_LOGIN_DELAY)
+        return login_html('<p class="save-msg error">Wrong password.</p>'), 401
+    session.permanent = True
+    session["auth"] = security.session_token(state)
+    return redirect("/")
+
+
+@app.get("/logout")
+def logout():
+    session.clear()
+    return redirect("/login")
 
 
 @app.get("/")
@@ -94,7 +157,7 @@ def create_config():
     if os.path.exists(path):
         return jsonify({"error": "A config with that name already exists"}), 409
     with open(path, "w") as f:
-        f.write("devices:\n(\n);\n")
+        f.write(config_io.starter_config_text(load_state()["recordings_dir"]))
     return jsonify({"ok": True, "filename": filename})
 
 
@@ -179,6 +242,9 @@ def get_settings():
         "denoise": state["denoise"],
         "live_port_base": LIVE_PORT_BASE,
         "live_port_max": LIVE_PORT_MAX,
+        "password_set": bool(state.get("password_hash")),
+        "lan_mode": app.config.get("LAN_MODE", False),
+        "remote_client": request.remote_addr not in ("127.0.0.1", "::1"),
     })
 
 
@@ -211,6 +277,22 @@ def update_settings():
         if body["denoise"] not in transcribe.DENOISE_FILTERS:
             return jsonify({"error": "Unknown denoise level"}), 400
         state["denoise"] = body["denoise"]
+    if "password" in body:
+        password = body["password"]
+        if not isinstance(password, str):
+            return jsonify({"error": "Password must be text"}), 400
+        if password == "":
+            state.pop("password_hash", None)
+        elif len(password) < security.MIN_PASSWORD_LENGTH:
+            return jsonify({"error": f"Use at least {security.MIN_PASSWORD_LENGTH} characters"}), 400
+        else:
+            state["password_hash"] = security.hash_password(password)
+            state.setdefault("secret_key", secrets.token_hex(32))
+            app.secret_key = state["secret_key"]
+            try:
+                session["auth"] = security.session_token(state)  # changing it shouldn't log out whoever changed it
+            except RuntimeError:
+                pass  # first password ever: this request's session opened before the key existed; local users don't need one
     save_state(state)
     return jsonify({"ok": True})
 
@@ -388,6 +470,21 @@ def submit_transcription():
     return jsonify(job)
 
 
+@app.get("/api/search")
+def search_transcripts():
+    state = load_state()
+    dates = {}
+    for key in ("from", "to"):
+        value = request.args.get(key, "")
+        if value and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return jsonify({"error": f"{key} must be YYYY-MM-DD"}), 400
+        dates[key] = value or None
+    hits = search.search_transcripts(
+        state.get("recordings_dir", DEFAULT_RECORDINGS_DIR), request.args.get("q", ""),
+        date_from=dates["from"], date_to=dates["to"])
+    return jsonify({"hits": hits, "limit_reached": len(hits) >= 200})
+
+
 @app.get("/audio/<path:relpath>")
 def serve_audio(relpath):
     state = load_state()
@@ -443,6 +540,15 @@ def process_restart():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Frequency Recorder GUI")
+    parser.add_argument("--lan", action="store_true",
+                        help="also accept other devices on the network (they must log in with the password set in the GUI)")
+    parser.add_argument("--port", type=int, default=5050)
+    args = parser.parse_args()
     if not os.path.isfile(STATE_PATH):
         save_state(load_state())
-    app.run(host="127.0.0.1", port=5050, debug=False)
+    app.config["LAN_MODE"] = args.lan
+    app.secret_key = load_state().get("secret_key")
+    if args.lan and not load_state().get("password_hash"):
+        print("Other devices will be refused until you set a password (Process Control tab, on this computer).")
+    app.run(host="0.0.0.0" if args.lan else "127.0.0.1", port=args.port, debug=False)

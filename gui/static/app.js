@@ -1148,6 +1148,103 @@ document.getElementById("whisper-languages").addEventListener("change", (e) => {
   saveTranscriptionSetting({ whisper_languages: langs });
 });
 
+// ================================================================
+// Transcript search
+// ================================================================
+const searchPlayer = new Audio();
+let searchStopAt = null;
+searchPlayer.addEventListener("timeupdate", () => {
+  if (searchStopAt !== null && searchPlayer.currentTime >= searchStopAt) {
+    searchPlayer.pause();
+    searchStopAt = null;
+  }
+});
+
+function playTransmission(hit) {
+  const src = audioUrl(hit.session);
+  const seek = () => {
+    searchPlayer.currentTime = hit.offset_seconds;
+    searchStopAt = hit.offset_seconds + hit.duration_seconds;
+    searchPlayer.play();
+  };
+  if (searchPlayer.dataset.src === src) return seek();
+  searchPlayer.dataset.src = src;
+  searchPlayer.src = src;
+  searchPlayer.addEventListener("loadedmetadata", seek, { once: true });
+}
+
+function formatDate(timestamp) {
+  const d = timestamp.split("_")[0];
+  return `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
+}
+
+// Highlights only an exact (case-insensitive) occurrence; a hit found by the
+// space-insensitive callsign match is shown without a highlight.
+function highlightedText(text, query) {
+  const frag = document.createDocumentFragment();
+  const at = query ? text.toLowerCase().indexOf(query.toLowerCase()) : -1;
+  if (at < 0) {
+    frag.appendChild(document.createTextNode(text));
+    return frag;
+  }
+  frag.appendChild(document.createTextNode(text.slice(0, at)));
+  frag.appendChild(makeEl("mark", null, text.slice(at, at + query.length)));
+  frag.appendChild(document.createTextNode(text.slice(at + query.length)));
+  return frag;
+}
+
+function makeSearchHit(hit, query) {
+  const row = makeEl("div", "clip search-hit");
+  const info = makeEl("div", "clip-info");
+  const freq = hit.session.split("/")[0];
+  info.appendChild(makeEl("small", null,
+    `${formatDate(hit.original_timestamp)} ${formatClock(hit.original_timestamp)} \u00b7 ${freq}${hit.task === "translate" ? " \u00b7 English translation" : ""}`));
+  const line = makeEl("div", "search-text");
+  line.appendChild(makeEl("span", "transcript-lang", hit.language || ""));
+  line.appendChild(document.createTextNode(" "));
+  line.appendChild(highlightedText(hit.text, query));
+  info.appendChild(line);
+  row.appendChild(info);
+
+  const actions = makeEl("div", "button-row");
+  const play = makeEl("button", null, "\u25b6 Play");
+  play.title = "Plays just this transmission from the merged session";
+  play.onclick = () => playTransmission(hit);
+  const showNet = makeEl("button", null, "Show net");
+  showNet.onclick = () => {
+    document.getElementById("session-date").value = formatDate(hit.original_timestamp);
+    findSessions().then(() => document.getElementById("sessions-list").scrollIntoView({ behavior: "smooth" }));
+  };
+  actions.appendChild(play);
+  actions.appendChild(showNet);
+  row.appendChild(actions);
+  return row;
+}
+
+document.getElementById("search-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const query = document.getElementById("search-query").value.trim();
+  const meta = document.getElementById("search-meta");
+  const list = document.getElementById("search-results");
+  list.innerHTML = "";
+  if (!query) { meta.textContent = ""; return; }
+  const params = new URLSearchParams({ q: query });
+  const from = document.getElementById("search-from").value;
+  const to = document.getElementById("search-to").value;
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  meta.textContent = "Searching\u2026";
+  try {
+    const data = await api("/api/search?" + params);
+    meta.textContent = data.hits.length
+      ? `${data.hits.length} transmission(s)${data.limit_reached ? " \u2014 showing the newest 200; narrow the dates to see older ones" : ""}.`
+      : "No transcribed transmission mentions that. Only nets you've transcribed are searched.";
+    data.hits.forEach((hit) => list.appendChild(makeSearchHit(hit, query)));
+  } catch (err) {
+    meta.textContent = err.message;
+  }
+});
+
 document.getElementById("btn-find-sessions").addEventListener("click", findSessions);
 document.getElementById("session-date").value = (() => {
   const d = new Date();
@@ -1228,7 +1325,38 @@ async function loadSettings() {
   lastKnownRecordingsDir = data.recordings_dir || lastKnownRecordingsDir;
   liveSampleRate = data.live_sample_rate || liveSampleRate;
   livePortBase = data.live_port_base || livePortBase;
+  showAccessStatus(data);
 }
+
+function showAccessStatus(data) {
+  const parts = [data.password_set ? "A password is set." : "No password set \u2014 other devices are refused."];
+  parts.push(data.lan_mode
+    ? "The GUI is listening on the network (--lan)."
+    : "The GUI only listens on this computer; start it with --lan to allow other devices.");
+  document.getElementById("access-status").textContent = parts.join(" ");
+  document.getElementById("btn-remove-password").disabled = !data.password_set;
+  document.getElementById("btn-logout").hidden = !(data.remote_client && data.password_set);
+}
+
+async function savePassword(password) {
+  try {
+    await api("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    document.getElementById("access-password").value = "";
+  } catch (err) {
+    alert(err.message);
+  }
+  loadSettings();
+}
+
+document.getElementById("btn-save-password").addEventListener("click", () =>
+  savePassword(document.getElementById("access-password").value));
+document.getElementById("btn-remove-password").addEventListener("click", () => {
+  if (confirm("Remove the password? Other devices will be refused until you set a new one.")) savePassword("");
+});
 
 document.getElementById("btn-save-binary").addEventListener("click", async () => {
   await api("/api/settings", {

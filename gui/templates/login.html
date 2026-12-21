@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Log in · Frequency Recorder</title>
+<link rel="stylesheet" href="/static/style.css">
+<script>
+  if (localStorage.getItem("theme") === "light") document.documentElement.dataset.theme = "light";
+</script>
+</head>
+<body>
+<main class="login">
+  <form class="panel" method="post" action="/login">
+    <h2>Frequency Recorder</h2>
+    <p class="muted">Enter the password set on the computer running the GUI.</p>
+    <!--ERROR-->
+    <input type="password" name="password" autocomplete="current-password" autofocus required>
+    <button class="primary" type="submit">Log in</button>
+  </form>
+</main>
+</body>
+</html>

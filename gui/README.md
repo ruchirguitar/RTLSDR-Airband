@@ -23,7 +23,21 @@ pip install -r requirements.txt
 python3 app.py
 ```
 
-Open `http://127.0.0.1:5050`.
+Open `http://localhost:5050`.
+
+A fresh install opens `configs/ham_2m_fm.conf`, generated on first run: one RTL-SDR at 145.000 MHz listening to 145.500 MHz NFM, recording per frequency, with filenames in this computer's local time (`localtime = true`). New configs made with **+ New** start from the same template. Upstream's airband examples are still in the config dropdown.
+
+### Access from other devices
+
+By default the GUI only listens on this computer, and nothing on it needs a password. To open it from a phone or laptop on your network:
+
+1. On the computer running it, set a password in **Process Control → Access from other devices**.
+2. Start it with `python3 app.py --lan`.
+3. On the other device, open `http://<that computer's address>:5050` and log in.
+
+Without a password, other devices are refused even with `--lan`. Changing the password logs every device out. The connection is plain HTTP, so use this only on a network you trust.
+
+Regardless of `--lan`, the GUI refuses state-changing requests sent from other websites (a foreign `Origin`), and requests addressed to a non-localhost name from this computer. Together these block cross-site request forgery and DNS-rebinding attacks from a web page open in your browser.
 
 ## Tabs
 
@@ -116,6 +130,14 @@ Whisper can invent a sentence on static or empty audio; the engine's blip filter
 ### CTCSS tone notch
 
 Each frequency card has **Remove CTCSS tone · Hz**. CTCSS tones (67–254 Hz) sit above the engine's default 100 Hz highpass, so a tone-coded frequency records a hum under every transmission. Setting the tone writes the channel's `notch` (always as a float — the engine rejects a whole-number `notch`); blank removes it.
+
+## Search
+
+**Recordings → Search transcripts** finds a word or callsign in every transcribed net, optionally between two dates. Spacing is ignored, so `VU2 2PR` finds `VU22PR` and `VU 22 PR`. Gujarati and Hindi match as typed. Each hit shows the transmission's time, frequency and language:
+- **Play** plays just that transmission out of the merged session.
+- **Show net** opens that day's sessions.
+
+When a session was transcribed with several denoise settings, each transmission is listed once, from the least-denoised transcript. Only transcribed nets are searched, newest first, up to 200 hits.
 
 ## Theme
 
