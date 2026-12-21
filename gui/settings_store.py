@@ -28,6 +28,9 @@ def _defaults():
         "whisper_languages": list(transcribe.DEFAULT_LANGUAGES),
         "whisper_task": "transcribe",
         "denoise": "off",
+        "auto_restart_engine": True,
+        "start_engine_on_launch": False,
+        "retention_days": 0,
     }
 
 
@@ -76,6 +79,22 @@ def _languages(value):
     return list(value)
 
 
+def _bool(value):
+    if not isinstance(value, bool):
+        raise ValueError("Expected true or false")
+    return value
+
+
+def _days(value):
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        raise ValueError("Days must be a whole number") from None
+    if not 0 <= days <= 3650:
+        raise ValueError("Days must be between 0 (keep forever) and 3650")
+    return days
+
+
 VALIDATORS = {
     "active_config": lambda v: _text(v, "Config name"),
     "binary_path": lambda v: _text(v, "Binary path"),
@@ -86,6 +105,9 @@ VALIDATORS = {
     "whisper_languages": _languages,
     "whisper_task": _choice(transcribe.TASKS, "output task"),
     "denoise": _choice(transcribe.DENOISE_FILTERS, "denoise level"),
+    "auto_restart_engine": _bool,
+    "start_engine_on_launch": _bool,
+    "retention_days": _days,
 }
 
 

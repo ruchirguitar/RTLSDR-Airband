@@ -81,5 +81,83 @@ class LogPaging(unittest.TestCase):
         self.assertEqual(mgr.logs_since(9999), (["fresh"], 1))
 
 
+CRASHING_BINARY = textwrap.dedent("""\
+    #!/usr/bin/env python3
+    import sys
+    print("Failed to open rtlsdr device #0.", flush=True)
+    sys.exit(1)
+""")
+
+
+class Watchdog(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.config_path = os.path.join(self.tmpdir.name, "test.conf")
+        open(self.config_path, "w").close()
+
+    def binary(self, source):
+        path = os.path.join(self.tmpdir.name, "engine")
+        with open(path, "w") as f:
+            f.write(source)
+        os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
+        return path
+
+    def wait_until(self, predicate, timeout=3.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if predicate():
+                return
+            time.sleep(0.02)
+        self.fail("condition not met in time")
+
+    def test_an_engine_that_dies_is_restarted_and_the_reason_is_kept(self):
+        mgr = ProcessManager(backoff=(0.1, 0.2))
+        self.addCleanup(mgr.stop)
+        mgr.start(self.binary(CRASHING_BINARY), self.config_path)
+        self.wait_until(lambda: mgr.status()["restarts"] >= 2)
+        status = mgr.status()
+        self.assertEqual(status["problem"], "The SDR dongle wasn't found - is it plugged in? Retrying automatically.")
+        self.assertIn("Failed to open rtlsdr device #0.", mgr.logs())
+        self.assertTrue(any("restarting in" in line for line in mgr.logs()))
+
+    def test_stop_cancels_a_pending_restart(self):
+        mgr = ProcessManager(backoff=(0.3,))
+        mgr.start(self.binary(CRASHING_BINARY), self.config_path)
+        self.wait_until(lambda: mgr.status()["next_restart_in"] is not None)
+        mgr.stop()
+        restarts = mgr.status()["restarts"]
+        time.sleep(0.6)
+        self.assertEqual(mgr.status()["restarts"], restarts)
+        self.assertIsNone(mgr.status()["next_restart_in"])
+        self.assertIsNone(mgr.status()["problem"])
+
+    def test_no_restart_when_turned_off(self):
+        mgr = ProcessManager(backoff=(0.1,))
+        mgr.auto_restart = False
+        mgr.start(self.binary(CRASHING_BINARY), self.config_path)
+        self.wait_until(lambda: mgr.status()["last_exit_code"] == 1)
+        time.sleep(0.3)
+        self.assertEqual(mgr.status()["restarts"], 0)
+
+    def test_a_deliberate_stop_is_not_restarted(self):
+        mgr = ProcessManager(backoff=(0.1,))
+        mgr.start(self.binary(FAKE_BINARY), self.config_path)
+        self.wait_until(lambda: mgr.status()["running"])
+        mgr.stop()
+        time.sleep(0.3)
+        self.assertFalse(mgr.status()["running"])
+        self.assertEqual(mgr.status()["restarts"], 0)
+
+
+class ProblemDetection(unittest.TestCase):
+    def test_known_engine_failures_get_plain_words(self):
+        from process_manager import describe_problem
+        self.assertIn("dongle", describe_problem(["RTLSDR device #0: async read failed, disabling", "All receivers failed, exiting"]))
+        self.assertIn("dongle", describe_problem(["RTLSDR device with serial number 77 not found"]))
+        self.assertIn("config", describe_problem(["Error while parsing configuration file line 3: syntax error"]))
+        self.assertIsNone(describe_problem(["Starting", "all good"]))
+
+
 if __name__ == "__main__":
     unittest.main()

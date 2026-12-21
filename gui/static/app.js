@@ -1288,6 +1288,7 @@ function activateTab(tabName) {
   // only re-renders itself on its own edits - re-render whichever tab we're
   // entering so it picks up changes made from the other one.
   if (tabName === "recordings") { fetchAndRenderRecordings(); pollTranscription(); }
+  if (tabName === "process") refreshStorage();
   else if (tabName === "repeaters") renderRepeatersTab();
   else if (tabName === "advanced") renderRoot();
 }
@@ -1347,6 +1348,9 @@ async function loadSettings() {
   liveSampleRate = data.live_sample_rate || liveSampleRate;
   livePortBase = data.live_port_base || livePortBase;
   showAccessStatus(data);
+  document.getElementById("auto-restart-engine").checked = data.auto_restart_engine;
+  document.getElementById("start-engine-on-launch").checked = data.start_engine_on_launch;
+  document.getElementById("retention-days").value = data.retention_days;
 }
 
 function showAccessStatus(data) {
@@ -1425,25 +1429,74 @@ document.getElementById("btn-restart").addEventListener("click", async () => {
   refreshStatus();
 });
 
+function formatBytes(bytes) {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
 async function refreshStatus() {
   const status = await api("/api/process/status");
   const pill = document.getElementById("status-pill");
   const procStatus = document.getElementById("proc-status");
+  const waiting = status.next_restart_in !== null;
   document.getElementById("btn-start").disabled = status.running;
   document.getElementById("btn-restart").disabled = !status.running;
-  document.getElementById("btn-stop").disabled = !status.running;
+  document.getElementById("btn-stop").disabled = !status.running && !waiting;
   if (status.running) {
-    pill.textContent = `running · pid ${status.pid}`;
+    pill.textContent = `running \u00b7 pid ${status.pid}`;
     pill.className = "status-pill running";
+    procStatus.textContent = status.restarts ? `restarted ${status.restarts}\u00d7 by itself` : "";
+  } else if (waiting) {
+    pill.textContent = `restarting in ${status.next_restart_in} s`;
+    pill.className = "status-pill warn";
     procStatus.textContent = "";
   } else {
     pill.textContent = "stopped";
     pill.className = "status-pill";
-    procStatus.textContent = status.last_exit_code !== null
-      ? `last exit code ${status.last_exit_code}`
-      : "";
+    procStatus.textContent = status.last_exit_code !== null ? `last exit code ${status.last_exit_code}` : "";
+  }
+
+  const warnings = [];
+  if (status.problem) warnings.push(status.problem);
+  if (status.disk && status.disk.low) {
+    warnings.push(`Disk space is low: ${formatBytes(status.disk.free_bytes)} free. Recording stops when the disk is full \u2014 free some space, or set clips to be deleted after some days (Process Control).`);
+  }
+  const banner = document.getElementById("health-banner");
+  banner.hidden = !warnings.length;
+  banner.textContent = warnings.join("  \u00b7  ");
+}
+
+async function refreshStorage() {
+  const info = document.getElementById("storage-info");
+  try {
+    const data = await api("/api/storage");
+    const parts = [`Recordings use ${formatBytes(data.recordings_bytes)}; ${formatBytes(data.disk.free_bytes)} free of ${formatBytes(data.disk.total_bytes)} on that drive.`];
+    if (data.last_cleanup && data.last_cleanup.files) {
+      parts.push(`Last clean-up deleted ${data.last_cleanup.files} clips (${formatBytes(data.last_cleanup.bytes)}).`);
+    }
+    info.textContent = parts.join(" ");
+  } catch (err) {
+    info.textContent = err.message;
   }
 }
+
+document.getElementById("auto-restart-engine").addEventListener("change", (e) => saveSetting({ auto_restart_engine: e.target.checked }));
+document.getElementById("start-engine-on-launch").addEventListener("change", (e) => saveSetting({ start_engine_on_launch: e.target.checked }));
+document.getElementById("btn-save-retention").addEventListener("click", async () => {
+  const days = parseInt(document.getElementById("retention-days").value, 10) || 0;
+  if (days > 0) {
+    const preview = await api(`/api/storage?days=${days}`);
+    const what = preview.would_delete.files
+      ? `${preview.would_delete.files} clips (${formatBytes(preview.would_delete.bytes)}) are already older than that and will be deleted within the hour.`
+      : "Nothing is that old yet.";
+    if (!confirm(`Delete single-transmission clips older than ${days} days, from now on? ${what} Merged sessions and transcripts are kept. Deleted clips can't be recovered.`)) {
+      loadSettings();
+      return;
+    }
+  }
+  if (await saveSetting({ retention_days: days })) refreshStorage();
+});
 
 async function pollLogs() {
   const data = await api(`/api/process/logs?since=${logSince}`);

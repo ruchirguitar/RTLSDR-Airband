@@ -32,6 +32,7 @@
     <button id="btn-stop">Stop</button>
   </div>
 </div>
+<div id="health-banner" class="health-banner" hidden></div>
 <div id="save-msg" class="save-msg"></div>
 
 <nav class="tabs">
@@ -144,6 +145,18 @@
         <button id="btn-save-live-rate">Save</button>
         <span class="muted">16000 for an -DNFM=ON build, 8000 for AM-only</span>
       </label>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Running unattended</h2><span class="muted">For a PC that records around the clock</span></div>
+      <label class="check-row"><input type="checkbox" id="auto-restart-engine"> Restart the engine by itself if it stops — e.g. the dongle was unplugged. It retries after 5, 10, 30, then every 60 seconds.</label>
+      <label class="check-row"><input type="checkbox" id="start-engine-on-launch"> Start the engine when the GUI starts, so recording resumes after a reboot or power cut.</label>
+      <label class="inline-label">Delete individual clips older than
+        <input id="retention-days" type="number" min="0" max="3650" step="1" style="max-width:90px"> days
+        <button id="btn-save-retention">Save</button>
+      </label>
+      <p class="muted">0 keeps everything. Merged net sessions and transcripts are always kept; only the single-transmission clips are deleted, once an hour.</p>
+      <p class="muted" id="storage-info"></p>
+      <p class="muted">To start the GUI when the computer boots (Linux): run <code>gui/install/install_linux_service.sh</code>, add <code>--lan</code> for phone access. Windows support is coming.</p>
     </div>
     <div class="panel">
       <div class="panel-head"><h2>Access from other devices</h2></div>

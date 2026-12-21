@@ -75,6 +75,13 @@ class ValidateChanges(unittest.TestCase):
         self.assertEqual(settings_store.validate_changes({"whisper_languages": ["en", "gu"]}),
                          {"whisper_languages": ["en", "gu"]})
 
+    def test_reliability_settings(self):
+        self.assertEqual(settings_store.validate_changes({"retention_days": "30", "auto_restart_engine": False}),
+                         {"retention_days": 30, "auto_restart_engine": False})
+        for bad in ({"retention_days": -1}, {"retention_days": "x"}, {"start_engine_on_launch": "yes"}):
+            with self.assertRaises(ValueError, msg=bad):
+                settings_store.validate_changes(bad)
+
     def test_unknown_keys_are_ignored(self):
         self.assertEqual(settings_store.validate_changes({"password_hash": "x", "denoise": "light"}), {"denoise": "light"})
 
