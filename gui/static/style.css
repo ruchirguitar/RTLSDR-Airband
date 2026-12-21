@@ -163,8 +163,8 @@ select, input[type=text], input[type=number] {
 .field label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
 .field input, .field select { width: 100%; }
 
-.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
-@media (max-width: 820px) { .cards { grid-template-columns: 1fr; } .device-grid { grid-template-columns: 1fr 1fr; } }
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+@media (max-width: 820px) { .cards { grid-template-columns: minmax(0, 1fr); } .device-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .card {
   background: var(--panel);
@@ -390,3 +390,59 @@ footer.credits .dot { opacity: .5; }
 .bars { display: flex; align-items: flex-end; gap: 2px; height: 60px; margin-top: 4px; }
 .bar { flex: 1; background: var(--accent); border-radius: 2px 2px 0 0; min-width: 3px; }
 .bar.empty { background: var(--border); }
+
+/* --- Phones ---------------------------------------------------------
+   The start/stop bar stays pinned at the top, tabs scroll sideways in one
+   row, and inputs are 16px so phones don't zoom in when one is tapped. */
+@media (max-width: 640px) {
+  header { padding: 12px 14px 8px; gap: 10px; }
+  header h1 { font-size: 20px; }
+  .header-controls { width: 100%; flex-wrap: nowrap; }
+  .header-controls select { flex: 1; min-width: 0; }
+  .control-bar { position: sticky; top: 0; z-index: 20; padding: 8px 12px; gap: 8px; flex-wrap: nowrap; }
+  .control-bar-status { min-width: 0; overflow: hidden; }
+  #proc-status { display: none; }
+  .status-pill { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .control-bar-buttons { gap: 6px; flex-shrink: 0; }
+  .control-bar-buttons button { min-width: 0; padding: 9px 12px; }
+  .health-banner, .save-msg { padding-left: 14px; padding-right: 14px; }
+  nav.tabs { flex-wrap: nowrap; overflow-x: auto; padding: 0 6px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  nav.tabs::-webkit-scrollbar { display: none; }
+  .tab-btn { white-space: nowrap; padding: 13px 12px; font-size: 14px; flex-shrink: 0; }
+  main { padding: 12px 10px 40px; }
+  .panel { padding: 16px 14px; border-radius: 12px; }
+  .panel-head { margin-bottom: 10px; }
+
+  input, select, textarea { font-size: 16px; }
+  button, select { min-height: 40px; }
+
+  .device-grid { gap: 10px; }
+  .card { padding: 16px; }
+  .freq-row { flex-wrap: wrap; margin: 8px 0 12px; }
+  .freq-row input.freq-input { width: 150px; font-size: 30px; }
+  .card-fields { grid-template-columns: minmax(0, 1fr); }
+  .card-fields .field.full { grid-column: span 1; }
+
+  .inline-label { flex-wrap: wrap; }
+  .inline-label input[type=text] { min-width: 0; width: 100%; flex-basis: 100%; }
+  .session-controls { gap: 10px; }
+  .session-controls label { flex-wrap: wrap; }
+  .session-controls input[type=search] { min-width: 0 !important; flex: 1 1 100% !important; }
+  .session-controls select { max-width: 100%; }
+  .clip audio { width: 100%; max-width: 100%; }
+  .clip .button-row { flex-wrap: wrap; }
+  .transcript-table th, .transcript-table td { padding: 6px; }
+
+  .node-row { flex-wrap: wrap; }
+  .node-row .key-label { min-width: 0; flex-basis: 100%; }
+  .node-row input[type=text], .node-row input[type=number] { min-width: 0; }
+  .list-item { padding-left: 8px; }
+  .node-group { padding: 10px; }
+
+  .level-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .level-meter { grid-column: 1 / -1; grid-row: 2; }
+  .activity-grid { grid-template-columns: minmax(0, 1fr); }
+
+  pre#log-view { font-size: 11px; }
+  .login { padding-top: 6vh; }
+}
