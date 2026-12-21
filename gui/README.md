@@ -131,6 +131,24 @@ Whisper can invent a sentence on static or empty audio; the engine's blip filter
 
 Each frequency card has **Remove CTCSS tone · Hz**. CTCSS tones (67–254 Hz) sit above the engine's default 100 Hz highpass, so a tone-coded frequency records a hum under every transmission. Setting the tone writes the channel's `notch` (always as a float — the engine rejects a whole-number `notch`); blank removes it.
 
+## Running unattended
+
+For a PC that records around the clock. The settings are in **Process Control → Running unattended**.
+
+- **Restart the engine by itself** (on by default). If the engine stops without being asked to, the GUI restarts it after 5, 10 and 30 seconds, then every 60 seconds. The wait resets after a run of 5 minutes. This covers an unplugged dongle: the engine exits once its only receiver fails, every restart fails at once while the dongle is missing, and the first restart after it is plugged back in succeeds. The status bar shows "restarting in N s", and a banner explains known failures in plain words. A config error is not retried, since retrying can't fix it.
+- **Start the engine when the GUI starts.** Recording resumes after a reboot or power cut. Pair this with the boot service below.
+- **Delete individual clips older than N days** (0, the default, keeps everything). Runs once an hour. It deletes only the engine's single-transmission clips, judged by the date in their filename. Merged sessions, transcripts, unfinished `.tmp` files and anything without an engine timestamp are never touched. Before you save, the GUI tells you how many clips and how much space the new setting would delete.
+- **Disk space.** The tab shows how much the recordings use and how much is free. A banner warns on every tab when less than 2 GB or 10% is left: the engine stops writing when the disk is full.
+
+### Start at boot (Linux)
+
+```bash
+gui/install/install_linux_service.sh          # add --lan for phone access
+gui/install/install_linux_service.sh --uninstall
+```
+
+This installs a systemd service that runs the GUI as your user from boot, before anyone logs in. Use `PYTHON=/path/to/venv/bin/python3` if the requirements are in a virtualenv. Your user must be able to open the dongle without root, which the usual RTL-SDR udev rules allow. When the service stops, the GUI stops the engine first, so the recording in progress is closed cleanly.
+
 ## Search
 
 **Recordings → Search transcripts** finds a word or callsign in every transcribed net, optionally between two dates. Spacing is ignored, so `VU2 2PR` finds `VU22PR` and `VU 22 PR`. Gujarati and Hindi match as typed. Each hit shows the transmission's time, frequency and language:

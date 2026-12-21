@@ -353,3 +353,36 @@ class CommentsSurviveStructuredSave(unittest.TestCase):
         with open(path + ".orig") as f:
             self.assertEqual(f.read(), self.ORIGINAL)
         self.assertIsNone(client.post("/api/config", json={"data": data}).get_json()["comments_backup"])
+
+
+class StorageEndpoint(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        state_path = os.path.join(self.tmp.name, "state.json")
+        app_module.settings_store.save(state_path, dict(app_module.settings_store.load(state_path), recordings_dir=self.tmp.name))
+        for name, value in (("STATE_PATH", state_path), ("CONFIGS_DIR", self.tmp.name)):
+            patcher = mock.patch.object(app_module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.client = app_module.app.test_client()
+        clip = os.path.join(self.tmp.name, "145.500/2020/01/01/145.500_Net_20200101_071500.mp3")
+        os.makedirs(os.path.dirname(clip))
+        with open(clip, "wb") as f:
+            f.write(b"x" * 300)
+
+    def test_preview_shows_what_a_retention_would_delete_without_deleting(self):
+        data = self.client.get("/api/storage?days=30").get_json()
+        self.assertEqual((data["would_delete"]["files"], data["would_delete"]["bytes"]), (1, 300))
+        self.assertGreater(data["disk"]["total_bytes"], 0)
+        self.assertEqual(data["retention_days"], 0)
+        self.assertTrue(os.path.exists(os.path.join(self.tmp.name, "145.500/2020/01/01/145.500_Net_20200101_071500.mp3")))
+
+    def test_status_reports_disk_space(self):
+        self.assertIn("low", self.client.get("/api/process/status").get_json()["disk"])
+
+    def test_auto_restart_setting_reaches_the_process_manager(self):
+        self.client.post("/api/settings", json={"auto_restart_engine": False})
+        self.assertFalse(app_module.proc_mgr.auto_restart)
+        self.client.post("/api/settings", json={"auto_restart_engine": True})
+        self.assertTrue(app_module.proc_mgr.auto_restart)

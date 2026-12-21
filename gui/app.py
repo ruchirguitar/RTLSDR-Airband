@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import time
 
@@ -23,6 +24,7 @@ import search
 import security
 import sessions
 import settings_store
+import storage
 import transcribe
 from live_audio import LiveAudioManager
 from process_manager import ProcessManager
@@ -47,6 +49,7 @@ app.config.update(
 proc_mgr = ProcessManager()
 live_mgr = LiveAudioManager()
 transcription_jobs = transcribe.TranscriptionJobs()
+retention_worker = storage.RetentionWorker(lambda: load_state())
 
 STARTER_CONFIG = settings_store.STARTER_CONFIG
 VALID_FILENAME = re.compile(r"^[A-Za-z0-9_.-]+\.conf$")
@@ -240,6 +243,9 @@ def get_settings():
         "whisper_languages": state["whisper_languages"],
         "whisper_task": state["whisper_task"],
         "denoise": state["denoise"],
+        "auto_restart_engine": state["auto_restart_engine"],
+        "start_engine_on_launch": state["start_engine_on_launch"],
+        "retention_days": state["retention_days"],
         "live_port_base": LIVE_PORT_BASE,
         "live_port_max": LIVE_PORT_MAX,
         "password_set": bool(state.get("password_hash")),
@@ -270,6 +276,7 @@ def update_settings():
             state.setdefault("secret_key", secrets.token_hex(32))
 
     state = settings_store.update(STATE_PATH, apply)
+    proc_mgr.auto_restart = state["auto_restart_engine"]
     if password:
         app.secret_key = state["secret_key"]
         try:
@@ -483,7 +490,29 @@ def serve_audio(relpath):
 
 @app.get("/api/process/status")
 def process_status():
-    return jsonify(proc_mgr.status())
+    status = proc_mgr.status()
+    try:
+        status["disk"] = storage.disk_status(load_state()["recordings_dir"])
+    except OSError:
+        status["disk"] = None
+    return jsonify(status)
+
+
+@app.get("/api/storage")
+def storage_info():
+    """Disk use, plus what a retention of ?days= would delete right now -
+    shown before the setting is saved, since saving it deletes files."""
+    state = load_state()
+    base_dir = state["recordings_dir"]
+    days = request.args.get("days", state["retention_days"], type=int)
+    expired = storage.expired_clips(base_dir, days)
+    return jsonify({
+        "disk": storage.disk_status(base_dir),
+        "recordings_bytes": storage.folder_size(base_dir) if os.path.isdir(base_dir) else 0,
+        "retention_days": state["retention_days"],
+        "would_delete": {"days": days, "files": len(expired), "bytes": sum(size for _, size in expired)},
+        "last_cleanup": retention_worker.last_result,
+    })
 
 
 @app.get("/api/process/logs")
@@ -532,4 +561,18 @@ if __name__ == "__main__":
     app.secret_key = load_state().get("secret_key")
     if args.lan and not load_state().get("password_hash"):
         print("Other devices will be refused until you set a password (Process Control tab, on this computer).")
+
+    state = load_state()
+    proc_mgr.auto_restart = state["auto_restart_engine"]
+    retention_worker.start()
+    if state["start_engine_on_launch"]:
+        try:
+            proc_mgr.start(state["binary_path"], safe_config_path(state["active_config"]))
+        except (RuntimeError, ValueError) as e:
+            print(f"Could not start the engine at launch: {e}")
+
+    def shut_down(signum, _frame):
+        proc_mgr.stop()  # end the engine cleanly so its open recording is closed properly
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, shut_down)
     app.run(host="0.0.0.0" if args.lan else "127.0.0.1", port=args.port, debug=False)
