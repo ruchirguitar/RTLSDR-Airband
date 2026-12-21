@@ -63,12 +63,21 @@ void delete_directory(const string& root) {
 }
 
 string make_temp_dir(void) {
-    char temp_path_template[] = "/tmp/temp_unittest_dir_XXXXXX";
-    if (mkdtemp(temp_path_template) == NULL) {
+#ifdef _WIN32
+    // "/tmp" resolves to the root of the current drive on Windows
+    const char* base = getenv("TEMP");
+    if (base == NULL) {
+        base = getenv("TMP");
+    }
+    string temp_path_template = string(base != NULL ? base : ".") + "/temp_unittest_dir_XXXXXX";
+#else
+    string temp_path_template = "/tmp/temp_unittest_dir_XXXXXX";
+#endif
+    if (mkdtemp(&temp_path_template[0]) == NULL) {
         cerr << "Error making temp dir for test files: " << strerror(errno) << endl;
         return "";
     }
-    return string(temp_path_template);
+    return temp_path_template;
 }
 
 void TestBaseClass::SetUp(void) {
@@ -114,7 +123,11 @@ TEST(TestHelpers, delete_directory) {
     string path = temp_dir;
     for (int i = 0; i < 5; ++i) {
         path = path + "/sub_dir";
+#ifdef _WIN32
+        mkdir(path.c_str());
+#else
         mkdir(path.c_str(), 0777);
+#endif
 
         string filename = path + "/some_file";
         fclose(fopen(filename.c_str(), "w"));

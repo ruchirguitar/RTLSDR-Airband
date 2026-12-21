@@ -52,12 +52,22 @@
 #include "input-common.h"
 #include "rtl_airband.h"
 
-static void file_time(const time_t* t, struct tm* time) {
+// Takes the seconds by value: timeval::tv_sec is 'long' on Windows, not time_t.
+static void file_time(time_t seconds, struct tm* time) {
+    const time_t* t = &seconds;
+#ifdef _WIN32
+    if (use_localtime) {
+        localtime_s(time, t);
+    } else {
+        gmtime_s(time, t);
+    }
+#else
     if (use_localtime) {
         localtime_r(t, time);
     } else {
         gmtime_r(t, time);
     }
+#endif
 }
 
 void shout_setup(icecast_data* icecast, mix_modes mixmode) {
@@ -255,9 +265,9 @@ static std::string build_output_filename(const file_data* fdata, bool include_tx
     const char* timestamp_format = fdata->split_on_transmission ? "_%Y%m%d_%H%M%S" : "_%Y%m%d_%H";
 
     struct tm open_time;
-    file_time(&fdata->file_open_time.tv_sec, &open_time);
+    file_time(fdata->file_open_time.tv_sec, &open_time);
     struct tm transmission_time;
-    file_time(&fdata->transmission_start_time.tv_sec, &transmission_time);
+    file_time(fdata->transmission_start_time.tv_sec, &transmission_time);
 
     // build timestamp strings for open time
     char open_timestamp[32];
@@ -320,14 +330,15 @@ static int open_file(file_data* fdata, mix_modes mixmode, int is_audio) {
     if (fdata->append) {
         // Open without O_APPEND so fseek+fwrite works correctly (e.g. for the lametag).
         // Try r+ (existing file) first; fall back to w (new file) if it doesn't exist yet.
-        fdata->f = fopen(fdata->file_path_tmp.c_str(), "r+");
+        // Binary mode: on Windows text mode turns every 0x0A byte of the audio into 0x0D 0x0A.
+        fdata->f = fopen(fdata->file_path_tmp.c_str(), "r+b");
         if (fdata->f == NULL) {
-            fdata->f = fopen(fdata->file_path_tmp.c_str(), "w");
+            fdata->f = fopen(fdata->file_path_tmp.c_str(), "wb");
         } else {
             fseek(fdata->f, 0, SEEK_END);
         }
     } else {
-        fdata->f = fopen(fdata->file_path_tmp.c_str(), "w");
+        fdata->f = fopen(fdata->file_path_tmp.c_str(), "wb");
     }
     if (fdata->f == NULL) {
         return -1;
@@ -496,9 +507,9 @@ static bool close_if_necessary(output_t* output, bool reopening) {
     // Check if the hour boundary was just crossed.  NOTE: Actual hour number doesn't matter but still
     // need to use localtime if enabled (some timezones have partial hour offsets)
     struct tm tmp_tm;
-    file_time(&(fdata->file_open_time.tv_sec), &tmp_tm);
+    file_time(fdata->file_open_time.tv_sec, &tmp_tm);
     const int start_hour = tmp_tm.tm_hour;
-    file_time(&(current_time.tv_sec), &tmp_tm);
+    file_time(current_time.tv_sec, &tmp_tm);
     const int current_hour = tmp_tm.tm_hour;
 
     if (start_hour != current_hour) {
