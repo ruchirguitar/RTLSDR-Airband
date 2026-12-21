@@ -68,6 +68,31 @@
         <label>New session after silence of · s <input id="session-gap" type="number" min="1" step="1" style="max-width:90px"></label>
         <button id="btn-find-sessions" class="primary">Find sessions</button>
       </div>
+      <div class="session-controls">
+        <label>Speech model
+          <select id="whisper-model">
+            <option value="small">small — fastest, least accurate</option>
+            <option value="medium">medium</option>
+            <option value="large-v3-turbo">large-v3-turbo — recommended</option>
+            <option value="large-v3">large-v3 — most accurate, slowest</option>
+          </select>
+        </label>
+        <label>Languages <input id="whisper-languages" type="text" style="max-width:110px" title="Codes Whisper may choose from, comma-separated (en English, gu Gujarati, hi Hindi)"></label>
+        <label>Output
+          <select id="whisper-task">
+            <option value="transcribe">Original language</option>
+            <option value="translate">Translate to English</option>
+          </select>
+        </label>
+        <label>Denoise
+          <select id="denoise">
+            <option value="off">Off</option>
+            <option value="light">Light</option>
+            <option value="strong">Strong</option>
+          </select>
+        </label>
+      </div>
+      <p class="muted" id="transcription-meta"></p>
       <p class="muted" id="sessions-meta"></p>
       <div id="sessions-list"></div>
     </div>
@@ -173,6 +198,24 @@
         <dt>Timing (JSON)</dt>
         <dd>Saved next to each merged file: where every transmission starts in it and its original timestamp. Timestamps are on the engine's clock — UTC, unless your config sets <code>localtime = true</code>.</dd>
       </dl>
+    </div>
+
+    <div class="panel">
+      <h2>Transcription</h2>
+      <p>A merged net session can be turned into text with <strong>Transcribe</strong>. Each transmission is transcribed on its own, so the transcript follows the radio turns, with each line's original time and detected language. It runs on this computer with Whisper — after the one-time model download nothing leaves the machine. Jobs run one at a time in the background; when one finishes, it shows how fast it ran on your hardware.</p>
+      <dl>
+        <dt>Speech model</dt>
+        <dd>Bigger is more accurate and slower. <code>large-v3-turbo</code> is the best balance on a CPU. The first job downloads the model once (about 0.5 GB for small up to 3 GB for large-v3) and shows its progress; on a slow connection that can take hours, so start it when you won't need the machine.</dd>
+        <dt>Languages</dt>
+        <dd>The languages Whisper may choose between, decided per transmission — e.g. <code>en, gu, hi</code>. Left unrestricted, Whisper often labels Gujarati as Marathi or Bengali. Expect English to be best, Hindi decent, Gujarati weakest; one sentence mixing languages comes out messy.</dd>
+        <dt>Output</dt>
+        <dd><strong>Original language</strong> writes each language in its own script. <strong>Translate to English</strong> gives one language throughout, but needs <code>medium</code> or <code>large-v3</code> — <code>large-v3-turbo</code> was trained without translation and translates poorly.</dd>
+        <dt>Denoise</dt>
+        <dd>Cleans static from the copy of the audio given to Whisper; your recordings are never changed. It often helps less than you'd expect — Whisper is trained on noisy audio, and strong denoising can smear consonants. <strong>Compare denoise</strong> transcribes a session both with and without it and shows them side by side, so you can judge on your own recordings.</dd>
+        <dt>Remove CTCSS tone</dt>
+        <dd>On each frequency's card. Sub-audible tones (67–254 Hz) are above the engine's default 100 Hz cut-off, so a tone-coded frequency records a low hum under every transmission. Enter the tone, e.g. <code>88.5</code>, to notch it out at the source. Needs a Restart.</dd>
+      </dl>
+      <p class="muted">Whisper sometimes invents a sentence on static or empty audio. The engine's blip filter and Whisper's own voice detection keep this down, but treat transcripts as a guide, not a record.</p>
     </div>
 
     <div class="panel">

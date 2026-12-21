@@ -17,6 +17,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import config_io
 import sessions
+import transcribe
 from live_audio import LiveAudioManager
 from process_manager import ProcessManager
 
@@ -34,6 +35,7 @@ app = Flask(__name__, static_folder="static", template_folder="templates")
 app.json.sort_keys = False
 proc_mgr = ProcessManager()
 live_mgr = LiveAudioManager()
+transcription_jobs = transcribe.TranscriptionJobs()
 
 VALID_FILENAME = re.compile(r"^[A-Za-z0-9_.-]+\.conf$")
 
@@ -49,6 +51,10 @@ def load_state():
     state.setdefault("recordings_dir", DEFAULT_RECORDINGS_DIR)
     state.setdefault("live_sample_rate", DEFAULT_LIVE_SAMPLE_RATE)
     state.setdefault("session_gap_seconds", DEFAULT_SESSION_GAP_SECONDS)
+    state.setdefault("whisper_model", transcribe.DEFAULT_MODEL)
+    state.setdefault("whisper_languages", list(transcribe.DEFAULT_LANGUAGES))
+    state.setdefault("whisper_task", "transcribe")
+    state.setdefault("denoise", "off")
     return state
 
 
@@ -167,6 +173,10 @@ def get_settings():
         "recordings_dir": state.get("recordings_dir", DEFAULT_RECORDINGS_DIR),
         "live_sample_rate": state.get("live_sample_rate", DEFAULT_LIVE_SAMPLE_RATE),
         "session_gap_seconds": state.get("session_gap_seconds", DEFAULT_SESSION_GAP_SECONDS),
+        "whisper_model": state["whisper_model"],
+        "whisper_languages": state["whisper_languages"],
+        "whisper_task": state["whisper_task"],
+        "denoise": state["denoise"],
         "live_port_base": LIVE_PORT_BASE,
         "live_port_max": LIVE_PORT_MAX,
     })
@@ -184,6 +194,23 @@ def update_settings():
         state["live_sample_rate"] = body["live_sample_rate"]
     if "session_gap_seconds" in body:
         state["session_gap_seconds"] = body["session_gap_seconds"]
+    if "whisper_model" in body:
+        if body["whisper_model"] not in transcribe.MODEL_CHOICES:
+            return jsonify({"error": "Unknown model"}), 400
+        state["whisper_model"] = body["whisper_model"]
+    if "whisper_languages" in body:
+        langs = body["whisper_languages"]
+        if not isinstance(langs, list) or not langs or not all(isinstance(l, str) and transcribe.LANGUAGE_CODE_RE.match(l) for l in langs):
+            return jsonify({"error": "Languages must be a list of codes like en, gu, hi"}), 400
+        state["whisper_languages"] = langs
+    if "whisper_task" in body:
+        if body["whisper_task"] not in transcribe.TASKS:
+            return jsonify({"error": "Unknown task"}), 400
+        state["whisper_task"] = body["whisper_task"]
+    if "denoise" in body:
+        if body["denoise"] not in transcribe.DENOISE_FILTERS:
+            return jsonify({"error": "Unknown denoise level"}), 400
+        state["denoise"] = body["denoise"]
     save_state(state)
     return jsonify({"ok": True})
 
@@ -298,6 +325,8 @@ def list_sessions():
         found = sessions.list_sessions(base_dir, date, gap)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 500
+    for s in found:
+        s["transcripts"] = transcribe.available_transcripts(base_dir, s["output"]) if s["merged"] else []
     return jsonify({"ffmpeg": True, "sessions": found})
 
 
@@ -324,6 +353,39 @@ def merge_session():
     except (RuntimeError, ValueError) as e:
         return jsonify({"error": str(e)}), 400
     return jsonify({"ok": True, "output": output, "sidecar": sidecar, "transmissions": count})
+
+
+@app.get("/api/transcription")
+def transcription_status():
+    state = load_state()
+    available = transcribe.whisper_available()
+    return jsonify({
+        "available": available,
+        "model_downloaded": available and transcribe.model_downloaded(state["whisper_model"]),
+        "jobs": transcription_jobs.list(),
+    })
+
+
+@app.post("/api/transcription/jobs")
+def submit_transcription():
+    state = load_state()
+    base_dir = state.get("recordings_dir", DEFAULT_RECORDINGS_DIR)
+    body = request.get_json(force=True) or {}
+    session_rel = body.get("session", "")
+    denoise = body.get("denoise", state["denoise"])
+    if denoise not in transcribe.DENOISE_FILTERS:
+        return jsonify({"error": "Unknown denoise level"}), 400
+    try:
+        full = safe_recordings_subpath(base_dir, session_rel)
+    except ValueError:
+        abort(403)
+    if (not full.endswith(".mp3") or sessions.SESSIONS_DIRNAME not in session_rel.split("/")
+            or not os.path.isfile(full) or not os.path.isfile(os.path.splitext(full)[0] + ".json")):
+        return jsonify({"error": "Only a merged net session can be transcribed"}), 400
+    if not transcribe.whisper_available():
+        return jsonify({"error": "Transcription isn't installed - run: pip install -r requirements.txt"}), 400
+    job = transcription_jobs.submit(base_dir, session_rel, state["whisper_task"], denoise, state["whisper_languages"], state["whisper_model"])
+    return jsonify(job)
 
 
 @app.get("/audio/<path:relpath>")

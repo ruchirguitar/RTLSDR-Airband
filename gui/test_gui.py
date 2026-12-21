@@ -160,5 +160,67 @@ class SessionEndpoints(unittest.TestCase):
         self.assertEqual(res.status_code, 400)
 
 
+class TranscriptionEndpoints(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.client = app_module.app.test_client()
+        self.state = {
+            "recordings_dir": self.tmpdir.name, "whisper_model": "small", "whisper_languages": ["en", "gu", "hi"],
+            "whisper_task": "transcribe", "denoise": "off",
+        }
+        for target, kwargs in (("app.load_state", {"return_value": self.state}), ("app.save_state", {})):
+            patcher = mock.patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def touch(self, rel):
+        path = os.path.join(self.tmpdir.name, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").close()
+
+    def test_settings_reject_unknown_model_task_denoise_and_bad_languages(self):
+        for body in ({"whisper_model": "huge"}, {"whisper_task": "summarize"}, {"denoise": "max"},
+                     {"whisper_languages": []}, {"whisper_languages": ["Gujarati"]}):
+            self.assertEqual(self.client.post("/api/settings", json=body).status_code, 400, body)
+
+    def test_settings_accept_valid_values(self):
+        res = self.client.post("/api/settings", json={"whisper_model": "medium", "whisper_task": "translate", "denoise": "light", "whisper_languages": ["gu", "en"]})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self.state["whisper_languages"], ["gu", "en"])
+
+    def test_submit_rejects_traversal(self):
+        self.assertEqual(self.client.post("/api/transcription/jobs", json={"session": "../../etc/passwd"}).status_code, 403)
+
+    def test_submit_rejects_a_plain_clip(self):
+        self.touch("145.400/a_20261221_070000.mp3")
+        res = self.client.post("/api/transcription/jobs", json={"session": "145.400/a_20261221_070000.mp3"})
+        self.assertEqual(res.status_code, 400)
+
+    def test_submit_rejects_session_without_timing_sidecar(self):
+        self.touch("145.400/sessions/a_20261221_070000_session_2.mp3")
+        res = self.client.post("/api/transcription/jobs", json={"session": "145.400/sessions/a_20261221_070000_session_2.mp3"})
+        self.assertEqual(res.status_code, 400)
+
+    def test_submit_reports_missing_whisper(self):
+        self.touch("145.400/sessions/a_20261221_070000_session_2.mp3")
+        self.touch("145.400/sessions/a_20261221_070000_session_2.json")
+        with mock.patch("transcribe.whisper_available", return_value=False):
+            res = self.client.post("/api/transcription/jobs", json={"session": "145.400/sessions/a_20261221_070000_session_2.mp3"})
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("pip install", res.get_json()["error"])
+
+    def test_submit_queues_with_saved_settings(self):
+        self.touch("145.400/sessions/a_20261221_070000_session_2.mp3")
+        self.touch("145.400/sessions/a_20261221_070000_session_2.json")
+        fake_jobs = mock.Mock()
+        fake_jobs.submit.return_value = {"id": "x", "status": "queued"}
+        with mock.patch("app.transcription_jobs", fake_jobs), mock.patch("transcribe.whisper_available", return_value=True):
+            res = self.client.post("/api/transcription/jobs", json={"session": "145.400/sessions/a_20261221_070000_session_2.mp3", "denoise": "strong"})
+        self.assertEqual(res.status_code, 200)
+        fake_jobs.submit.assert_called_once_with(
+            self.tmpdir.name, "145.400/sessions/a_20261221_070000_session_2.mp3", "transcribe", "strong", ["en", "gu", "hi"], "small")
+
+
 if __name__ == "__main__":
     unittest.main()

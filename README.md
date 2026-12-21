@@ -12,6 +12,7 @@ This is a personal fork of [rtl-airband/RTLSDR-Airband](https://github.com/rtl-a
 - **Record to file and/or stream to Icecast** — independently toggled per frequency, both at once if you want.
 - **A recordings archive** — browse, play back, download, and delete clips by date, right from the browser; each frequency gets its own folder.
 - **Net sessions** — merge a net's dozens of short transmissions into one seamless file, with a short beep at each change of speaker and a timing sidecar for transcription.
+- **Built-in transcription** — Whisper runs locally, per transmission, restricted to the languages you choose (e.g. English, Gujarati, Hindi), with optional denoising and a side-by-side comparison to check whether denoising helps.
 - **Process control with a live log** — start/stop/restart the engine and watch its output, instead of managing it by hand in a terminal.
 - **A built-in Help/FAQ tab** — every setting explained in the app itself.
 - **Advanced / Raw Config tabs** — the full config tree and raw text editor are still there underneath, for multi-device setups, mixers, or scan mode that the simplified view doesn't cover.
