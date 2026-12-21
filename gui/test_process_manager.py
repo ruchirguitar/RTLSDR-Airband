@@ -1,5 +1,4 @@
 import os
-import stat
 import tempfile
 import textwrap
 import time
@@ -7,10 +6,18 @@ import unittest
 
 from process_manager import ProcessManager
 
+# Stand-in engines are .py files, which the process manager runs with this
+# Python: that works on Windows too, where a script can't be executed directly.
+# Like the real engine, they finish cleanly on SIGTERM (Linux/macOS) or when
+# their stdin pipe closes (how the GUI stops it on Windows).
 FAKE_BINARY = textwrap.dedent("""\
-    #!/usr/bin/env python3
-    import sys, time
+    import os, signal, sys, threading, time
     print("ARGS:" + " ".join(sys.argv[1:]), flush=True)
+    def finish(*_):
+        print("clean exit", flush=True)
+        os._exit(0)  # from any thread, unlike sys.exit
+    signal.signal(signal.SIGTERM, finish)
+    threading.Thread(target=lambda: (sys.stdin.read(), finish()), daemon=True).start()
     while True:
         time.sleep(0.05)
 """)
@@ -20,12 +27,11 @@ class ProcessManagerTest(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmpdir.cleanup)
-        self.binary_path = os.path.join(self.tmpdir.name, "fake_rtl_airband")
-        with open(self.binary_path, "w") as f:
+        self.binary_path = os.path.join(self.tmpdir.name, "fake_rtl_airband.py")
+        with open(self.binary_path, "w", encoding="utf-8") as f:
             f.write(FAKE_BINARY)
-        os.chmod(self.binary_path, os.stat(self.binary_path).st_mode | stat.S_IEXEC)
         self.config_path = os.path.join(self.tmpdir.name, "test.conf")
-        open(self.config_path, "w").close()
+        open(self.config_path, "w", encoding="utf-8").close()
         self.mgr = ProcessManager()
         self.addCleanup(self.mgr.stop)
 
@@ -63,6 +69,36 @@ class ProcessManagerTest(unittest.TestCase):
         self.assertIsNone(self.mgr.status()["last_exit_code"])
 
 
+class GracefulStop(unittest.TestCase):
+    """Stop must let the engine finish the recording it's writing, not kill it."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.binary_path = os.path.join(self.tmpdir.name, "fake_rtl_airband.py")
+        with open(self.binary_path, "w", encoding="utf-8") as f:
+            f.write(FAKE_BINARY)
+        self.config_path = os.path.join(self.tmpdir.name, "test.conf")
+        open(self.config_path, "w", encoding="utf-8").close()
+
+    def stop_cleanly(self, mgr):
+        self.addCleanup(mgr.stop)
+        mgr.start(self.binary_path, self.config_path)
+        deadline = time.time() + 5
+        while not any(line.startswith("ARGS:") for line in mgr.logs()) and time.time() < deadline:
+            time.sleep(0.02)
+        mgr.stop(timeout=5)
+        self.assertIn("clean exit", mgr.logs())
+        self.assertEqual(mgr.status()["last_exit_code"], 0)
+
+    def test_by_closing_stdin(self):
+        self.stop_cleanly(ProcessManager(stop_by_closing_stdin=True))
+
+    @unittest.skipIf(os.name == "nt", "no SIGTERM on Windows")
+    def test_by_sigterm(self):
+        self.stop_cleanly(ProcessManager(stop_by_closing_stdin=False))
+
+
 class LogPaging(unittest.TestCase):
     def test_log_keeps_flowing_after_the_buffer_fills(self):
         mgr = ProcessManager()
@@ -82,7 +118,6 @@ class LogPaging(unittest.TestCase):
 
 
 CRASHING_BINARY = textwrap.dedent("""\
-    #!/usr/bin/env python3
     import sys
     print("Failed to open rtlsdr device #0.", flush=True)
     sys.exit(1)
@@ -94,13 +129,12 @@ class Watchdog(unittest.TestCase):
         self.tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmpdir.cleanup)
         self.config_path = os.path.join(self.tmpdir.name, "test.conf")
-        open(self.config_path, "w").close()
+        open(self.config_path, "w", encoding="utf-8").close()
 
     def binary(self, source):
-        path = os.path.join(self.tmpdir.name, "engine")
-        with open(path, "w") as f:
+        path = os.path.join(self.tmpdir.name, "engine.py")
+        with open(path, "w", encoding="utf-8") as f:
             f.write(source)
-        os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
         return path
 
     def wait_until(self, predicate, timeout=3.0):

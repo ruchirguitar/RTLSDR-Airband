@@ -9,6 +9,7 @@ import json
 import os
 import threading
 
+import platform_compat
 import transcribe
 
 STARTER_CONFIG = "ham_2m_fm.conf"
@@ -146,7 +147,7 @@ def save(path, state):
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(state, f, indent=2, ensure_ascii=False)
-        os.replace(tmp, path)
+        platform_compat.replace(tmp, path)
 
 
 def update(path, change):

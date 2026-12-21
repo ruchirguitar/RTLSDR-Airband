@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -58,7 +59,7 @@ class ConfigIoRoundTrip(unittest.TestCase):
 class RecordingsPathSafety(unittest.TestCase):
     def test_normal_relative_path_allowed(self):
         result = safe_recordings_subpath("/base/recordings", "2026/09/30/clip.mp3")
-        self.assertEqual(result, "/base/recordings/2026/09/30/clip.mp3")
+        self.assertEqual(result, os.path.abspath(os.path.join("/base/recordings", "2026", "09", "30", "clip.mp3")))
 
     def test_traversal_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -77,7 +78,7 @@ class RecordingsEndpoints(unittest.TestCase):
 
     def test_delete_removes_existing_file(self):
         clip_path = os.path.join(self.tmpdir.name, "clip.mp3")
-        open(clip_path, "w").close()
+        open(clip_path, "w", encoding="utf-8").close()
         with mock.patch("app.load_state", return_value={"recordings_dir": self.tmpdir.name}):
             res = self.client.delete("/api/recordings/clip.mp3")
         self.assertEqual(res.status_code, 200)
@@ -129,7 +130,7 @@ class SessionEndpoints(unittest.TestCase):
     def touch(self, rel):
         path = os.path.join(self.tmpdir.name, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, "w").close()
+        open(path, "w", encoding="utf-8").close()
 
     def test_list_rejects_bad_date(self):
         self.assertEqual(self.client.get("/api/sessions?date=yesterday").status_code, 400)
@@ -180,7 +181,7 @@ class TranscriptionEndpoints(unittest.TestCase):
     def touch(self, rel):
         path = os.path.join(self.tmpdir.name, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, "w").close()
+        open(path, "w", encoding="utf-8").close()
 
     def test_settings_reject_unknown_model_task_denoise_and_bad_languages(self):
         for body in ({"whisper_model": "huge"}, {"whisper_task": "summarize"}, {"denoise": "max"},
@@ -268,7 +269,7 @@ class HamBandStarterConfig(unittest.TestCase):
 
     def test_new_config_starts_from_the_ham_template(self):
         self.assertEqual(self.client.post("/api/configs", json={"filename": "club"}).status_code, 200)
-        with open(os.path.join(self.configs, "club.conf")) as f:
+        with open(os.path.join(self.configs, "club.conf"), encoding="utf-8") as f:
             _, ch = self.channel(f.read())
         self.assertEqual(ch["modulation"]["value"], "nfm")
 
@@ -337,7 +338,7 @@ class CommentsSurviveStructuredSave(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = os.path.join(tmp.name, "club.conf")
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write(self.ORIGINAL)
         for name, value in (("STATE_PATH", os.path.join(tmp.name, "state.json")), ("CONFIGS_DIR", tmp.name)):
             patcher = mock.patch.object(app_module, name, value)
@@ -348,9 +349,9 @@ class CommentsSurviveStructuredSave(unittest.TestCase):
         data = client.get("/api/config").get_json()["data"]
         res = client.post("/api/config", json={"data": data}).get_json()
         self.assertEqual(res["comments_backup"], "club.conf.orig")
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             self.assertTrue(f.read().startswith("# My club setup\n# keep gain low"))
-        with open(path + ".orig") as f:
+        with open(path + ".orig", encoding="utf-8") as f:
             self.assertEqual(f.read(), self.ORIGINAL)
         self.assertIsNone(client.post("/api/config", json={"data": data}).get_json()["comments_backup"])
 
@@ -403,8 +404,8 @@ class ActivityEndpoints(unittest.TestCase):
         self.stats = os.path.join(self.tmp.name, "stats.txt")
 
     def write_config(self, with_stats):
-        with open(os.path.join(self.tmp.name, "live.conf"), "w") as f:
-            f.write((f'stats_filepath = "{self.stats}";\n' if with_stats else "") + "devices: ();\n")
+        with open(os.path.join(self.tmp.name, "live.conf"), "w", encoding="utf-8") as f:
+            f.write((f'stats_filepath = {json.dumps(self.stats)};\n' if with_stats else "") + "devices: ();\n")
 
     def test_live_reports_not_configured_with_a_suggested_path(self):
         self.write_config(False)
@@ -414,7 +415,7 @@ class ActivityEndpoints(unittest.TestCase):
 
     def test_live_reads_the_stats_file_named_in_the_config(self):
         self.write_config(True)
-        with open(self.stats, "w") as f:
+        with open(self.stats, "w", encoding="utf-8") as f:
             f.write('channel_signal_level{freq="145.500"}\t5.0\nchannel_squelch_level{freq="145.500"}\t4.0\n')
         data = self.client.get("/api/activity/live").get_json()
         self.assertEqual(data["stats_path"], self.stats)

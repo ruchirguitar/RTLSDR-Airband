@@ -6,7 +6,7 @@ The engine itself (`src/`) is unmodified. This is a layer on top: it reads and w
 
 ## Requirements
 
-- Python 3.9+
+- Python 3.10+ on Linux, macOS or Windows
 - `rtl_airband` built **with `-DNFM=ON`** — required for FM demodulation, which is the whole point of this tool. Without it, any channel set to NFM will make the engine refuse to start ("unknown modulation").
   ```bash
   sudo apt-get install build-essential cmake pkg-config libmp3lame-dev libshout3-dev 'libconfig++-dev' libfftw3-dev
@@ -24,6 +24,10 @@ python3 app.py
 ```
 
 Open `http://localhost:5050`.
+
+The GUI is served by waitress, a production web server that runs the same on Linux, macOS and Windows. Without waitress installed, it falls back to Flask's built-in server.
+
+**Windows (in progress):** the engine builds natively with MSYS2 (see `windows_build.yml` in `.github/workflows/`). Put `rtl_airband.exe` and its DLLs in `gui/engine/`; the GUI uses that copy when the binary setting is the default `rtl_airband` and it isn't on PATH. The RTL-SDR needs the WinUSB driver, installed once with [Zadig](https://zadig.akeo.ie/). On Windows the GUI stops the engine by closing its input, rather than with a signal, so the recording being written is finished properly.
 
 A fresh install opens `configs/ham_2m_fm.conf`, generated on first run: one RTL-SDR at 145.000 MHz listening to 145.500 MHz NFM, recording per frequency, with filenames in this computer's local time (`localtime = true`). New configs made with **+ New** start from the same template. Upstream's airband examples are still in the config dropdown.
 
@@ -198,3 +202,5 @@ This tool can record or stream whatever your receiver picks up on the frequencie
 cd gui
 python3 -m unittest discover -s . -p "test_*.py" -v
 ```
+
+CI runs them on Linux, macOS and Windows (`.github/workflows/gui_tests.yml`).

@@ -19,7 +19,7 @@ class SettingsStore(unittest.TestCase):
         self.assertEqual(state["whisper_languages"], ["en", "gu", "hi"])
 
     def test_bad_stored_values_fall_back_to_defaults_instead_of_breaking_pages(self):
-        with open(self.path, "w") as f:
+        with open(self.path, "w", encoding="utf-8") as f:
             json.dump({"session_gap_seconds": "x", "live_sample_rate": -5, "recordings_dir": 7,
                        "whisper_model": "huge", "denoise": "max", "password_hash": "keep-me"}, f)
         state = settings_store.load(self.path)
@@ -31,7 +31,7 @@ class SettingsStore(unittest.TestCase):
         self.assertEqual(state["password_hash"], "keep-me")
 
     def test_corrupt_file_is_kept_aside_and_defaults_used(self):
-        with open(self.path, "w") as f:
+        with open(self.path, "w", encoding="utf-8") as f:
             f.write('{"recordings_dir": "/a"')  # cut off mid-write
         state = settings_store.load(self.path)
         self.assertEqual(state["session_gap_seconds"], 60)

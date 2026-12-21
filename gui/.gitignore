@@ -3,3 +3,6 @@ __pycache__/
 state.json
 # generated on first run with this machine's recordings folder
 configs/ham_2m_fm.conf
+
+# Engine bundled by an installer (see ENGINE_DIR in app.py)
+engine/

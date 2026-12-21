@@ -47,7 +47,7 @@ class TranscribeSession(unittest.TestCase):
                             "-ac", "1", "-c:a", "libmp3lame", "-q:a", "6", os.path.join(day, f"145.400_Net_20261221_{stamp}.mp3")], check=True)
         found = sessions.list_sessions(self.tmp.name, "20261221", 60)
         self.session_rel, sidecar_rel, _ = sessions.merge_clips(self.tmp.name, found[0]["clips"])
-        with open(os.path.join(self.tmp.name, sidecar_rel)) as f:
+        with open(os.path.join(self.tmp.name, sidecar_rel), encoding="utf-8") as f:
             self.sidecar = json.load(f)
 
     def test_one_call_per_transmission_with_exact_slices(self):
@@ -103,7 +103,7 @@ class TranscribeSession(unittest.TestCase):
     def test_a_zero_length_transmission_is_skipped_not_fatal(self):
         sidecar_path = os.path.join(self.tmp.name, os.path.splitext(self.session_rel)[0] + ".json")
         self.sidecar["transmissions"][1]["duration_seconds"] = 0.0
-        with open(sidecar_path, "w") as f:
+        with open(sidecar_path, "w", encoding="utf-8") as f:
             json.dump(self.sidecar, f)
         model = StubModel()
         txt_rel, _, _ = transcribe.transcribe_session(model, self.tmp.name, self.session_rel, "transcribe", "off", ["en", "gu"])

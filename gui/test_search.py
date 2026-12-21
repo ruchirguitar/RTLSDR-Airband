@@ -85,7 +85,7 @@ class SearchTranscripts(unittest.TestCase):
     def test_corrupt_transcript_is_skipped_not_fatal(self):
         bad = os.path.join(self.base, "145.500/2026/12/19/sessions/x.transcript.off.json")
         os.makedirs(os.path.dirname(bad))
-        with open(bad, "w") as f:
+        with open(bad, "w", encoding="utf-8") as f:
             f.write("{not json")
         self.assertEqual(len(search.search_transcripts(self.base, "VU22PR")), 2)
 
