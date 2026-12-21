@@ -98,7 +98,7 @@ def decode_for_whisper(path, denoise):
 def format_line(transmission):
     clock = transmission["original_timestamp"].split("_")[1]
     text = transmission["text"] or "(nothing recognized)"
-    return f"[{clock[0:2]}:{clock[2:4]}:{clock[4:6]}] ({transmission['language']}) {text}"
+    return f"[{clock[0:2]}:{clock[2:4]}:{clock[4:6]}] ({transmission['language'] or '-'}) {text}"
 
 
 def transcribe_session(model, base_dir, session_rel, task, denoise, languages, progress=lambda done, total: None):
@@ -118,12 +118,15 @@ def transcribe_session(model, base_dir, session_rel, task, denoise, languages, p
         progress(done, total)
         start = int(tx["offset_seconds"] * rate)
         clip = audio[start:start + int(tx["duration_seconds"] * rate)]
-        _, _, all_probs = model.detect_language(clip)
-        language = pick_language(all_probs, languages)
-        segments, _ = model.transcribe(
-            clip, language=language, task=task, beam_size=5,
-            vad_filter=True, condition_on_previous_text=False,
-        )
+        if len(clip) < rate // 10:  # under 0.1 s - nothing to hear, and too short to detect a language
+            language, segments = None, []
+        else:
+            _, _, all_probs = model.detect_language(clip)
+            language = pick_language(all_probs, languages)
+            segments, _ = model.transcribe(
+                clip, language=language, task=task, beam_size=5,
+                vad_filter=True, condition_on_previous_text=False,
+            )
         results.append({
             "index": tx["index"],
             "original_timestamp": tx["original_timestamp"],
@@ -200,8 +203,10 @@ class TranscriptionJobs:
     def submit(self, base_dir, session_rel, task, denoise, languages, model_name):
         with self._lock:
             for job in self._jobs.values():
-                if job["status"] in ("queued", "running") and (job["session"], job["task"], job["denoise"], job["model"]) == (session_rel, task, denoise, model_name):
-                    return dict(job)
+                same = (job["session"], job["task"], job["denoise"], job["model"], job["languages"]) == (
+                    session_rel, task, denoise, model_name, list(languages))
+                if job["status"] in ("queued", "running") and same:
+                    return self._public(job)
             job = {
                 "id": uuid.uuid4().hex[:12],
                 "session": session_rel,

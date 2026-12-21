@@ -10,6 +10,7 @@ fields. To preserve it, every scalar leaf is sent to the frontend wrapped as
 a bare JSON value, so the original libconfig type always round-trips correctly.
 """
 import json
+import re
 
 import libconf
 
@@ -91,6 +92,23 @@ def to_libconf(obj):
 def parse_text(text):
     """Returns plain dict, or raises libconf.ConfigParseError on bad syntax."""
     return to_plain(libconf.loads(text))
+
+
+_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+_COMMENT = re.compile(r"#|//|/\*")
+
+
+def split_comments(text):
+    """(header, has_other_comments). libconf drops comments when it rewrites a
+    file, so the leading comment block is carried over by hand; comments
+    anywhere else can only be preserved by keeping a copy of the original."""
+    lines = text.splitlines(keepends=True)
+    n = 0
+    while n < len(lines) and (not lines[n].strip() or lines[n].lstrip().startswith(("#", "//"))):
+        n += 1
+    header = "".join(lines[:n])
+    rest = _STRING.sub('""', "".join(lines[n:]))
+    return (header if header.strip() else ""), bool(_COMMENT.search(rest))
 
 
 def dump_text(data):

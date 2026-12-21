@@ -3,6 +3,9 @@ import tempfile
 import unittest
 from unittest import mock
 
+# Never let a test read or write the real state.json - set before app is imported.
+os.environ["FREQUENCY_RECORDER_STATE"] = os.path.join(tempfile.mkdtemp(prefix="fr-test-"), "state.json")
+
 import app as app_module
 import security
 

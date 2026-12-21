@@ -53,6 +53,33 @@ class ProcessManagerTest(unittest.TestCase):
         self.mgr.stop()
         self._wait_until(lambda: not self.mgr.status()["running"])
 
+    def test_restart_does_not_carry_the_old_runs_exit_into_the_new_log(self):
+        self.mgr.start(self.binary_path, self.config_path)
+        self._wait_until(lambda: self.mgr.status()["running"])
+        self.mgr.restart(self.binary_path, self.config_path)
+        self._wait_until(lambda: any(line.startswith("ARGS:") for line in self.mgr.logs()))
+        time.sleep(0.2)
+        self.assertFalse(any("process exited" in line for line in self.mgr.logs()), self.mgr.logs())
+        self.assertIsNone(self.mgr.status()["last_exit_code"])
+
+
+class LogPaging(unittest.TestCase):
+    def test_log_keeps_flowing_after_the_buffer_fills(self):
+        mgr = ProcessManager()
+        for i in range(2500):
+            mgr._append(f"line {i}")
+        lines, cursor = mgr.logs_since(0)
+        self.assertEqual(len(lines), 2000)
+        self.assertEqual(lines[-1], "line 2499")
+        self.assertEqual(mgr.logs_since(cursor), ([], cursor))
+        mgr._append("line 2500")
+        self.assertEqual(mgr.logs_since(cursor), (["line 2500"], cursor + 1))
+
+    def test_cursor_from_before_a_gui_restart_gets_everything_kept(self):
+        mgr = ProcessManager()
+        mgr._append("fresh")
+        self.assertEqual(mgr.logs_since(9999), (["fresh"], 1))
+
 
 if __name__ == "__main__":
     unittest.main()

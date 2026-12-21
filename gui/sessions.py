@@ -21,7 +21,7 @@ import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 
 SAMPLE_RATE = 16000  # Whisper's native rate - everything is decoded to this
 SESSIONS_DIRNAME = "sessions"
@@ -148,8 +148,9 @@ def clip_duration(path):
 
 def find_clips(base_dir, date):
     """Clips under base_dir whose filename timestamp falls on date
-    ('YYYYMMDD'). Anything inside a sessions/ folder is a previous merge's
-    output, never an input."""
+    ('YYYYMMDD', or a tuple of them). Anything inside a sessions/ folder is a
+    previous merge's output, never an input."""
+    dates = (date,) if isinstance(date, str) else tuple(date)
     clips = []
     if not os.path.isdir(base_dir):
         return clips
@@ -159,7 +160,7 @@ def find_clips(base_dir, date):
             if os.path.splitext(name)[1].lower() not in AUDIO_EXTENSIONS:
                 continue
             timestamp = clip_timestamp(name)
-            if timestamp is None or not timestamp.startswith(date):
+            if timestamp is None or not timestamp.startswith(dates):
                 continue
             path = os.path.join(root, name)
             rel = os.path.relpath(path, base_dir).replace(os.sep, "/")
@@ -179,34 +180,85 @@ def session_output_rel(first_clip_rel, clip_count):
     return "/".join(p for p in (directory, SESSIONS_DIRNAME, f"{stem}_session_{clip_count}.mp3") if p)
 
 
+_DAY_FOLDERS = re.compile(r"(^|/)\d{4}/\d{2}/\d{2}$")
+
+
+def _station(directory):
+    """The frequency's folder, without the dated YYYY/MM/DD part, so a net
+    can be followed across midnight into the next day's folder."""
+    return _DAY_FOLDERS.sub("", directory)
+
+
+def _shift_day(date, days):
+    return (datetime.strptime(date, "%Y%m%d") + timedelta(days=days)).strftime("%Y%m%d")
+
+
+def _measure(clip):
+    if "duration" not in clip:
+        clip["duration"] = clip_duration(clip["path"])
+    return clip
+
+
+def _continuing(clips, end, gap_seconds):
+    """The leading clips that carry on a session ending at `end`."""
+    chained = []
+    for clip in sorted(clips, key=lambda c: c["start"]):
+        if clip["start"] - end > gap_seconds:
+            break
+        chained.append(_measure(clip))
+        end = max(end, clip["start"] + clip["duration"])
+    return chained
+
+
 def list_sessions(base_dir, date, gap_seconds):
-    clips = find_clips(base_dir, date)
+    """Sessions that start on date. One that runs past midnight is listed
+    whole on its first day, and not again on the next."""
+    before, after = _shift_day(date, -1), _shift_day(date, 1)
+    nearby = {}
+    for clip in find_clips(base_dir, (before, date, after)):
+        nearby.setdefault((_station(clip["dir"]), clip["timestamp"][:8]), []).append(clip)
+    clips = [c for (_, day), cs in nearby.items() if day == date for c in cs]
     with ThreadPoolExecutor(max_workers=4) as pool:
         for clip, duration in zip(clips, pool.map(lambda c: clip_duration(c["path"]), clips)):
             clip["duration"] = duration
 
-    by_dir = {}
+    by_station = {}
     for clip in clips:
-        by_dir.setdefault(clip["dir"], []).append(clip)
+        by_station.setdefault(_station(clip["dir"]), []).append(clip)
+
+    groups = []
+    for station, day_clips in sorted(by_station.items()):
+        day_clips.sort(key=lambda c: c["start"])
+        yesterday = nearby.get((station, before))
+        if yesterday:
+            last = _measure(max(yesterday, key=lambda c: c["start"]))
+            carried = _continuing(day_clips, last["start"] + last["duration"], gap_seconds)
+            day_clips = day_clips[len(carried):]  # listed under yesterday
+        if not day_clips:
+            continue
+        station_groups = group_into_sessions(day_clips, gap_seconds)
+        tail = station_groups[-1]
+        tail_end = max(c["start"] + c["duration"] for c in tail)
+        tail.extend(_continuing(nearby.get((station, after), []), tail_end, gap_seconds))
+        groups.extend(station_groups)
 
     sessions = []
-    for directory, dir_clips in sorted(by_dir.items()):
-        for group in group_into_sessions(dir_clips, gap_seconds):
-            if len(group) < 2:
-                continue  # a lone transmission has nothing to join
-            output_rel = session_output_rel(group[0]["rel"], len(group))
-            last = group[-1]
-            sessions.append({
-                "dir": directory,
-                "clips": [c["rel"] for c in group],
-                "clip_count": len(group),
-                "first_timestamp": group[0]["timestamp"],
-                "last_timestamp": last["timestamp"],
-                "span_seconds": round(last["start"] + last["duration"] - group[0]["start"], 1),
-                "speech_seconds": round(sum(c["duration"] for c in group), 1),
-                "output": output_rel,
-                "merged": os.path.isfile(os.path.join(base_dir, output_rel)),
-            })
+    for group in groups:
+        if len(group) < 2:
+            continue  # a lone transmission has nothing to join
+        output_rel = session_output_rel(group[0]["rel"], len(group))
+        last = group[-1]
+        sessions.append({
+            "dir": group[0]["dir"],
+            "clips": [c["rel"] for c in group],
+            "clip_count": len(group),
+            "first_timestamp": group[0]["timestamp"],
+            "last_timestamp": last["timestamp"],
+            "span_seconds": round(last["start"] + last["duration"] - group[0]["start"], 1),
+            "speech_seconds": round(sum(c["duration"] for c in group), 1),
+            "output": output_rel,
+            "merged": os.path.isfile(os.path.join(base_dir, output_rel)),
+        })
     return sessions
 
 

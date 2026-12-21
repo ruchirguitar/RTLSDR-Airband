@@ -62,8 +62,10 @@ class MergeEndToEnd(unittest.TestCase):
         self.day = os.path.join(self.tmp.name, "145.400", "2026", "12", "21")
         os.makedirs(self.day)
 
-    def make_clip(self, name, seconds, freq):
-        path = os.path.join(self.day, name)
+    def make_clip(self, name, seconds, freq, day=None):
+        folder = os.path.join(self.tmp.name, "145.400", *day.split("/")) if day else self.day
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name)
         subprocess.run(
             [sessions.ffmpeg_exe(), "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"sine=frequency={freq}:duration={seconds}:sample_rate=8000",
              "-ac", "1", "-c:a", "libmp3lame", "-q:a", "6", path],
@@ -105,6 +107,26 @@ class MergeEndToEnd(unittest.TestCase):
         sessions.merge_clips(self.tmp.name, found[0]["clips"])
         again = sessions.list_sessions(self.tmp.name, "20261221", gap_seconds=60)
         self.assertEqual(again[0]["clip_count"], 2)
+
+    def test_a_net_crossing_midnight_is_one_session_on_the_day_it_started(self):
+        self.make_clip("145.400_Net_20261221_235950.mp3", 2, 440)
+        self.make_clip("145.400_Net_20261222_000005.mp3", 2, 660, day="2026/12/22")
+        self.make_clip("145.400_Net_20261222_000015.mp3", 2, 550, day="2026/12/22")
+        self.make_clip("145.400_Net_20261222_090000.mp3", 1, 440, day="2026/12/22")  # next morning
+        self.make_clip("145.400_Net_20261222_090005.mp3", 1, 660, day="2026/12/22")
+
+        evening = sessions.list_sessions(self.tmp.name, "20261221", gap_seconds=60)
+        self.assertEqual([s["clip_count"] for s in evening], [3])
+        self.assertEqual(evening[0]["last_timestamp"], "20261222_000015")
+        self.assertTrue(evening[0]["output"].startswith("145.400/2026/12/21/sessions/"))
+        output_rel, sidecar_rel, count = sessions.merge_clips(self.tmp.name, evening[0]["clips"])
+        self.assertEqual((output_rel, count), (evening[0]["output"], 3))
+        with open(os.path.join(self.tmp.name, sidecar_rel)) as f:
+            stamps = [tx["original_timestamp"] for tx in json.load(f)["transmissions"]]
+        self.assertEqual(stamps, ["20261221_235950", "20261222_000005", "20261222_000015"])
+
+        next_day = sessions.list_sessions(self.tmp.name, "20261222", gap_seconds=60)
+        self.assertEqual([s["first_timestamp"] for s in next_day], ["20261222_090000"])
 
 
 if __name__ == "__main__":

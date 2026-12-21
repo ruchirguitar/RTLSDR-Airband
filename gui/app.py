@@ -22,13 +22,14 @@ import config_io
 import search
 import security
 import sessions
+import settings_store
 import transcribe
 from live_audio import LiveAudioManager
 from process_manager import ProcessManager
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIGS_DIR = os.path.join(BASE_DIR, "configs")
-STATE_PATH = os.path.join(BASE_DIR, "state.json")
+STATE_PATH = os.environ.get("FREQUENCY_RECORDER_STATE") or os.path.join(BASE_DIR, "state.json")
 DEFAULT_RECORDINGS_DIR = os.path.expanduser("~/airband-recordings")
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".ogg"}
 LIVE_PORT_BASE = 17300
@@ -47,36 +48,27 @@ proc_mgr = ProcessManager()
 live_mgr = LiveAudioManager()
 transcription_jobs = transcribe.TranscriptionJobs()
 
-STARTER_CONFIG = "ham_2m_fm.conf"
+STARTER_CONFIG = settings_store.STARTER_CONFIG
 VALID_FILENAME = re.compile(r"^[A-Za-z0-9_.-]+\.conf$")
 
 
 def load_state():
-    if os.path.isfile(STATE_PATH):
-        with open(STATE_PATH) as f:
-            state = json.load(f)
-    else:
-        state = {}
-    state.setdefault("active_config", STARTER_CONFIG)
-    state.setdefault("binary_path", "rtl_airband")
-    state.setdefault("recordings_dir", DEFAULT_RECORDINGS_DIR)
-    state.setdefault("live_sample_rate", DEFAULT_LIVE_SAMPLE_RATE)
-    state.setdefault("session_gap_seconds", DEFAULT_SESSION_GAP_SECONDS)
-    state.setdefault("whisper_model", transcribe.DEFAULT_MODEL)
-    state.setdefault("whisper_languages", list(transcribe.DEFAULT_LANGUAGES))
-    state.setdefault("whisper_task", "transcribe")
-    state.setdefault("denoise", "off")
+    state = settings_store.load(STATE_PATH)
     if state["active_config"] == STARTER_CONFIG:
         starter = os.path.join(CONFIGS_DIR, STARTER_CONFIG)
         if not os.path.exists(starter):
-            with open(starter, "w") as f:
+            with open(starter, "w", encoding="utf-8") as f:
                 f.write(config_io.starter_config_text(state["recordings_dir"]))
     return state
 
 
 def save_state(state):
-    with open(STATE_PATH, "w") as f:
-        json.dump(state, f, indent=2)
+    settings_store.save(STATE_PATH, state)
+
+
+@app.errorhandler(ValueError)
+def bad_request(e):
+    return jsonify({"error": str(e)}), 400
 
 
 def safe_config_path(filename):
@@ -165,10 +157,9 @@ def create_config():
 def select_config():
     body = request.get_json(force=True)
     filename = body.get("filename", "")
-    safe_config_path(filename)  # validates existence path shape
-    state = load_state()
-    state["active_config"] = filename
-    save_state(state)
+    if not os.path.isfile(safe_config_path(filename)):
+        return jsonify({"error": f"No config named {filename}"}), 404
+    settings_store.update(STATE_PATH, lambda s: s.__setitem__("active_config", filename))
     return jsonify({"ok": True})
 
 
@@ -197,9 +188,18 @@ def save_config():
         text = config_io.dump_text(data)
     except Exception as e:
         return jsonify({"error": f"Could not serialize config: {e}"}), 400
-    with open(path, "w") as f:
+    backup = None
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            old_text = f.read()
+        header, other_comments = config_io.split_comments(old_text)
+        text = header + text
+        if other_comments and not os.path.exists(path + ".orig"):
+            shutil.copyfile(path, path + ".orig")
+            backup = os.path.basename(path) + ".orig"
+    with open(path, "w", encoding="utf-8") as f:
         f.write(text)
-    return jsonify({"ok": True, "raw": text})
+    return jsonify({"ok": True, "raw": text, "comments_backup": backup})
 
 
 @app.post("/api/config/raw")
@@ -251,57 +251,39 @@ def get_settings():
 @app.post("/api/settings")
 def update_settings():
     body = request.get_json(force=True)
-    state = load_state()
-    if "binary_path" in body:
-        state["binary_path"] = body["binary_path"]
-    if "recordings_dir" in body:
-        state["recordings_dir"] = body["recordings_dir"]
-    if "live_sample_rate" in body:
-        state["live_sample_rate"] = body["live_sample_rate"]
-    if "session_gap_seconds" in body:
-        state["session_gap_seconds"] = body["session_gap_seconds"]
-    if "whisper_model" in body:
-        if body["whisper_model"] not in transcribe.MODEL_CHOICES:
-            return jsonify({"error": "Unknown model"}), 400
-        state["whisper_model"] = body["whisper_model"]
-    if "whisper_languages" in body:
-        langs = body["whisper_languages"]
-        if not isinstance(langs, list) or not langs or not all(isinstance(l, str) and transcribe.LANGUAGE_CODE_RE.match(l) for l in langs):
-            return jsonify({"error": "Languages must be a list of codes like en, gu, hi"}), 400
-        state["whisper_languages"] = langs
-    if "whisper_task" in body:
-        if body["whisper_task"] not in transcribe.TASKS:
-            return jsonify({"error": "Unknown task"}), 400
-        state["whisper_task"] = body["whisper_task"]
-    if "denoise" in body:
-        if body["denoise"] not in transcribe.DENOISE_FILTERS:
-            return jsonify({"error": "Unknown denoise level"}), 400
-        state["denoise"] = body["denoise"]
-    if "password" in body:
-        password = body["password"]
+    if not isinstance(body, dict):
+        raise ValueError("Expected a JSON object")
+    changes = settings_store.validate_changes(body)
+    password = body.get("password")
+    if password is not None:
         if not isinstance(password, str):
-            return jsonify({"error": "Password must be text"}), 400
+            raise ValueError("Password must be text")
+        if password and len(password) < security.MIN_PASSWORD_LENGTH:
+            raise ValueError(f"Use at least {security.MIN_PASSWORD_LENGTH} characters")
+
+    def apply(state):
+        state.update(changes)
         if password == "":
             state.pop("password_hash", None)
-        elif len(password) < security.MIN_PASSWORD_LENGTH:
-            return jsonify({"error": f"Use at least {security.MIN_PASSWORD_LENGTH} characters"}), 400
-        else:
+        elif password:
             state["password_hash"] = security.hash_password(password)
             state.setdefault("secret_key", secrets.token_hex(32))
-            app.secret_key = state["secret_key"]
-            try:
-                session["auth"] = security.session_token(state)  # changing it shouldn't log out whoever changed it
-            except RuntimeError:
-                pass  # first password ever: this request's session opened before the key existed; local users don't need one
-    save_state(state)
-    return jsonify({"ok": True})
+
+    state = settings_store.update(STATE_PATH, apply)
+    if password:
+        app.secret_key = state["secret_key"]
+        try:
+            session["auth"] = security.session_token(state)  # changing it shouldn't log out whoever changed it
+        except RuntimeError:
+            pass  # first password ever: this request's session opened before the key existed; local users don't need one
+    return jsonify({"ok": True, "recordings_dir": state["recordings_dir"]})
 
 
 @app.get("/api/live/<int:port>/chunk")
 def live_chunk(port):
     if not (LIVE_PORT_BASE <= port <= LIVE_PORT_MAX):
         abort(400)
-    since = int(request.args.get("since", 0))
+    since = request.args.get("since", 0, type=int)
     channel = live_mgr.get(port)
     if channel.error is not None:
         return jsonify({"error": f"Could not listen on port {port}: {channel.error}"}), 400
@@ -506,9 +488,8 @@ def process_status():
 
 @app.get("/api/process/logs")
 def process_logs():
-    since = int(request.args.get("since", 0))
-    lines = proc_mgr.logs(since)
-    return jsonify({"lines": lines, "next": since + len(lines)})
+    lines, cursor = proc_mgr.logs_since(request.args.get("since", 0, type=int))
+    return jsonify({"lines": lines, "next": cursor})
 
 
 @app.post("/api/process/start")

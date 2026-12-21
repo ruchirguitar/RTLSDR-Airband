@@ -152,6 +152,8 @@ This tool can record or stream whatever your receiver picks up on the frequencie
 - The Frequencies tab assumes a single SDR device (`devices[0]`). Multiple devices, mixers, and scan mode work fine but only through the Advanced or Raw Config tabs.
 - No waterfall/spectrum display. The engine has no output that exposes spectrum data today (only demodulated audio), and a single RTL-SDR dongle can't be shared with a second process to get it elsewhere — this would need a new feature added to the C++ engine itself, not just the GUI.
 - This is a development server (Flask's built-in one), meant for local/LAN use on the same machine as the SDR — not hardened for exposing over the open internet.
+- Saving from the Frequencies tab rewrites the config file, and the config library can't keep comments in place. The comment block at the top is carried over. The first time other comments would be lost, the original is kept next to it as `<name>.conf.orig`. Use Raw Config to edit a commented file without losing anything.
+- Transcription jobs are kept in memory: restarting the GUI forgets queued jobs and finished-job history. Finished transcripts are files and are never lost.
 
 ## Tests
 

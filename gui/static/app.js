@@ -3,6 +3,7 @@
 let configData = {};
 let rawText = "";
 let logSince = 0;
+const LOG_VIEW_MAX_LINES = 2000;
 let logPollTimer = null;
 let lastKnownRecordingsDir = "~/airband-recordings";
 
@@ -28,6 +29,19 @@ function channelLivePort(ch, idx) {
   return existing ? scalarGet(existing, "dest_port", livePortBase + idx) : livePortBase + idx;
 }
 
+// Channels keep their port when others are removed, so "base + position" can
+// collide with a surviving channel's port; pick the lowest one nobody uses.
+function freeLivePort() {
+  const used = new Set();
+  (configData.devices || []).forEach((d) => (d.channels || []).forEach((c) => {
+    const udp = findUdpOutput(c);
+    if (udp) used.add(scalarGet(udp, "dest_port", -1));
+  }));
+  let port = livePortBase;
+  while (used.has(port)) port++;
+  return port;
+}
+
 function setLiveEnabled(ch, idx, enabled) {
   if (!Array.isArray(ch.outputs)) ch.outputs = [];
   const existing = findUdpOutput(ch);
@@ -35,7 +49,7 @@ function setLiveEnabled(ch, idx, enabled) {
     ch.outputs.push({
       type: scalar("string", "udp_stream"),
       dest_address: scalar("string", "127.0.0.1"),
-      dest_port: scalar("int", livePortBase + idx),
+      dest_port: scalar("int", freeLivePort()),
     });
   } else if (!enabled && existing) {
     stopListening(channelLivePort(ch, idx));
@@ -759,6 +773,9 @@ async function saveConfig() {
   });
   rawText = data.raw;
   document.getElementById("raw-editor").value = rawText;
+  if (data.comments_backup) {
+    alert(`This config had comments inside it, which saving from this tab can't keep (the ones at the top are kept). The original, comments and all, was saved as ${data.comments_backup} next to it.`);
+  }
 }
 
 document.getElementById("btn-save").addEventListener("click", async () => {
@@ -874,13 +891,17 @@ document.getElementById("btn-open-recordings-dir").addEventListener("click", asy
   }
 });
 document.getElementById("btn-save-recordings-dir").addEventListener("click", async () => {
-  const dir = document.getElementById("recordings-dir").value;
-  await api("/api/settings", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ recordings_dir: dir }),
-  });
-  lastKnownRecordingsDir = dir;
+  const input = document.getElementById("recordings-dir");
+  try {
+    const saved = await api("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recordings_dir: input.value }),
+    });
+    input.value = lastKnownRecordingsDir = saved.recordings_dir;
+  } catch (err) {
+    alert(err.message);
+  }
   fetchAndRenderRecordings();
 });
 
@@ -1358,22 +1379,23 @@ document.getElementById("btn-remove-password").addEventListener("click", () => {
   if (confirm("Remove the password? Other devices will be refused until you set a new one.")) savePassword("");
 });
 
-document.getElementById("btn-save-binary").addEventListener("click", async () => {
-  await api("/api/settings", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ binary_path: document.getElementById("binary-path").value }),
-  });
-});
+async function saveSetting(body) {
+  try {
+    await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return true;
+  } catch (err) {
+    alert(err.message);
+    loadSettings();
+    return false;
+  }
+}
+
+document.getElementById("btn-save-binary").addEventListener("click", () =>
+  saveSetting({ binary_path: document.getElementById("binary-path").value }));
 
 document.getElementById("btn-save-live-rate").addEventListener("click", async () => {
-  const rate = parseInt(document.getElementById("live-sample-rate").value, 10) || 16000;
-  await api("/api/settings", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ live_sample_rate: rate }),
-  });
-  liveSampleRate = rate;
+  const rate = parseInt(document.getElementById("live-sample-rate").value, 10);
+  if (await saveSetting({ live_sample_rate: rate })) liveSampleRate = rate;
 });
 
 document.getElementById("btn-start").addEventListener("click", async () => {
@@ -1427,10 +1449,11 @@ async function pollLogs() {
   const data = await api(`/api/process/logs?since=${logSince}`);
   if (data.lines.length) {
     const view = document.getElementById("log-view");
-    view.textContent += data.lines.join("\n") + "\n";
+    const kept = (view.textContent + data.lines.join("\n") + "\n").split("\n");
+    view.textContent = kept.slice(-LOG_VIEW_MAX_LINES).join("\n");
     view.scrollTop = view.scrollHeight;
-    logSince = data.next;
   }
+  logSince = data.next;
 }
 function startLogPolling() {
   stopLogPolling();

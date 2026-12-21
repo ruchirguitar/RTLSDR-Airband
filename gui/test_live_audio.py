@@ -78,5 +78,31 @@ class LiveChannelTest(unittest.TestCase):
         self.assertIsNotNone(other.error)
 
 
+class LiveAudioManagerTest(unittest.TestCase):
+    def test_a_port_that_was_busy_works_once_it_is_free(self):
+        port = free_port()
+        squatter = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        squatter.bind(("127.0.0.1", port))
+        mgr = live_audio.LiveAudioManager()
+        self.assertIsNotNone(mgr.get(port).error)
+        squatter.close()
+        channel = mgr.get(port)
+        self.addCleanup(channel.stop)
+        self.assertIsNone(channel.error)
+
+    def test_simultaneous_first_requests_bind_once(self):
+        import threading
+        port = free_port()
+        mgr = live_audio.LiveAudioManager()
+        results = []
+        threads = [threading.Thread(target=lambda: results.append(mgr.get(port).error)) for _ in range(8)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        self.addCleanup(mgr.get(port).stop)
+        self.assertEqual(results, [None] * 8)
+
+
 if __name__ == "__main__":
     unittest.main()
