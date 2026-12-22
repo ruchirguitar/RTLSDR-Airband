@@ -46,9 +46,9 @@ TEST(Spectrum, line_is_ready_after_the_set_number_of_ffts) {
 TEST(Spectrum, lines_run_from_low_to_high_frequency) {
     SpectrumAccumulator acc(kBins, 1);
     std::vector<float> fft(2 * kBins, 0.0f);
-    fft[2 * 0] = 1.0f;             // DC
-    fft[2 * 1] = 1.0f;             // just above the centre
-    fft[2 * (kBins - 1)] = 1.0f;   // just below the centre
+    fft[2 * 0] = 1.0f;            // DC
+    fft[2 * 1] = 1.0f;            // just above the centre
+    fft[2 * (kBins - 1)] = 1.0f;  // just below the centre
     ASSERT_TRUE(acc.add(fft.data()));
     std::vector<float> line = acc.take_line();
     const size_t mid = kBins / 2;

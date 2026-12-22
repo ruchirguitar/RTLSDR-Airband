@@ -113,8 +113,8 @@ static void parse_split_segment_settings(libconfig::Setting& out, file_data* fda
     const string normalize_target_key = "split_normalize_target";
     const string segment_log_key = "split_segment_log";
 
-    check_split_only_settings(out, {gap_tone_key, normalize_key, normalize_target_key, segment_log_key}, "split_gap_tone, split_normalize, split_normalize_target and split_segment_log are", fdata,
-                              i, j, o, parsing_mixers);
+    check_split_only_settings(out, {gap_tone_key, normalize_key, normalize_target_key, segment_log_key}, "split_gap_tone, split_normalize, split_normalize_target and split_segment_log are", fdata, i,
+                              j, o, parsing_mixers);
 
     if (!setting_as_bool_or(out, gap_tone_key.c_str(), false, &fdata->split_gap_tone)) {
         output_error(i, j, o, parsing_mixers, gap_tone_key + " must be a boolean");
