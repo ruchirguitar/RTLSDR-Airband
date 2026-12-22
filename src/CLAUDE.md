@@ -42,3 +42,5 @@ A device can send a spectrum for waterfall displays: `spectrum = { dest_address 
 On Windows, when stdin is a pipe, each line read from it is a control command (`src/control.cpp`, applied by `apply_control_command` in `rtl_airband.cpp`): `squelch <device> <channel> <SNR dB>` (all of the channel's frequencies) and `gain <device> <dB>` (through the optional `input_t::set_gain`, RTL-SDR only). The pipe closing still means exit. Live gain fails on Windows with an RTL-SDR Blog V4 (`r82xx` i2c error -9 while streaming), so Frequency Recorder restarts the engine for gain and uses the command for squelch only.
 
 Output files are opened in binary mode (`"wb"`/`"r+b"`); text mode on Windows corrupts the mp3 data.
+
+Paths in the config are UTF-8. On Windows `rtl_airband.exe` embeds `src/windows-utf8.manifest` (via `windows.rc`), which makes UTF-8 the process code page; without it `fopen`/`mkdir` read the paths in the system code page, so a folder like `C:/Users/José` is not found.

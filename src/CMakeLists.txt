@@ -308,7 +308,15 @@ link_directories(${link_dirs})
 
 list(APPEND rtl_airband_obj_files $<TARGET_OBJECTS:rtl_airband_base>)
 
-add_executable (rtl_airband ${rtl_airband_obj_files})
+# On Windows, make UTF-8 the process code page, so the UTF-8 paths in the config
+# work with fopen(), mkdir() and the rest (Windows 10 1903 and later).
+if(WIN32)
+	enable_language(RC)
+	set(rtl_airband_win_resources windows.rc)
+	set_source_files_properties(windows.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/windows-utf8.manifest)
+endif()
+
+add_executable (rtl_airband ${rtl_airband_obj_files} ${rtl_airband_win_resources})
 set_property(TARGET rtl_airband PROPERTY ENABLE_EXPORTS 1)
 
 # add include for config.h
