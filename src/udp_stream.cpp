@@ -24,7 +24,7 @@
 #else
 #define CLOSE_SOCKET close
 #endif
-#include <cassert>   // assert()
+#include <cassert>  // assert()
 
 #include <arpa/inet.h>  // inet_aton()
 #include <netdb.h>      // getaddrinfo()

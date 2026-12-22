@@ -59,10 +59,10 @@
 #include <ctime>
 #include <iostream>
 #include <libconfig.h++>
+#include "control.h"
 #include "helper_functions.h"
 #include "input-common.h"
 #include "logging.h"
-#include "control.h"
 #include "rtl_airband.h"
 #include "spectrum.h"
 #include "squelch.h"
